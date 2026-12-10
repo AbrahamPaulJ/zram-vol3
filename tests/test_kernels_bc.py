@@ -166,3 +166,24 @@ def test_swapper_spaces_scheme():
     context, layer_name, table, _, _, _ = build("6.8", swap_cache=True)
     automagic.install(context, layer_name, table, 0)
     assert _swap_layer(context, layer_name).swap_cache.scheme == swapcache.SCHEME_SPACES
+
+
+def test_swap_info_atomic_inuse_pages():
+    """7.0 makes ``swap_info_struct.inuse_pages`` an ``atomic64_t``; discovery reads its counter."""
+    import copy
+
+    m, z, _, areas = _machine("6.18")
+    info_type = copy.deepcopy(synthetic.build_isf(m.era, {})["user_types"]["swap_info_struct"])
+    info_type["fields"]["inuse_pages"] = synthetic._field(128, synthetic._struct("atomic64_t"))
+    m.extra_types["swap_info_struct"] = info_type
+    m.extra_types["atomic64_t"] = {
+        "kind": "struct",
+        "size": 8,
+        "fields": {"counter": synthetic._field(0, synthetic._base("long int"))},
+    }
+    m.write_u64(areas["zram"] + 128, 7)
+    context, layer_name, table = m.build()
+    module = context.module(table, layer_name, offset=0)
+    areas_found = list(discovery.swap_areas(module))
+    assert areas_found[0].inuse_pages == 7 and areas_found[0].is_zram
+    assert automagic.install(context, layer_name, table, 0) == [0]

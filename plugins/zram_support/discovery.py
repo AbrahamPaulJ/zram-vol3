@@ -48,6 +48,13 @@ def _file_name(file_object) -> Optional[str]:
         return None
 
 
+def _counter(value) -> int:
+    """An integer member that may be an ``atomic_long_t`` (``inuse_pages`` is ``atomic64_t`` on 7.0)."""
+    if hasattr(value, "has_member") and value.has_member("counter"):
+        return int(value.counter)
+    return int(value)
+
+
 def swap_info_pointer(module: interfaces.context.ModuleInterface, swap_type: int):
     """``swap_info[swap_type]`` as a ``struct swap_info_struct *``.
 
@@ -97,7 +104,7 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
                 priority=int(info.prio),
                 pages=int(info.pages),
                 max_pages=int(info.max),
-                inuse_pages=int(info.inuse_pages),
+                inuse_pages=_counter(info.inuse_pages),
                 disk_name=disk_name,
                 file_name=file_name,
                 zram_address=zram_address,
