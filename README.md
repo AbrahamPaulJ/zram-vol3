@@ -28,10 +28,12 @@ Status (2026-12-11), on real memory images of three kernel lines, **6.1, 6.8 and
   all in zram, are rebuilt with SHA-256 equal to the staged files; stock Volatility gets **0** of
   those pages right (`results/fileless_F-fedora44.json`).
 
-Reach: swap on zram is the default on Fedora (since Fedora 33) and on ChromeOS, part of Android's
-memory management, and on by default on Pop!_OS and Bazzite (sources in the paper, "Where zram is
-deployed"). An investigator meets it on every such machine, and every existing Volatility 3 Linux
-plugin reads through the layer with no extra step: add `-p zram-vol3/plugins`.
+Reach: swap on zram is on by default on Fedora (since Fedora 33), ChromeOS, Pop!_OS, Bazzite,
+CachyOS and, since its Debian 13 based release, Raspberry Pi OS; Amazon Linux 2023 turns it on for
+EC2 instances with less than 800 MB of RAM, and Android uses zram as its swap mechanism (sources in
+the paper, "Where zram is deployed"). Servers mostly do not use it: Ubuntu leaves it off, and so
+does Amazon Linux 2023 above 800 MB. Where it is on, every existing Volatility 3 Linux plugin reads
+through the layer with no extra step: add `-p zram-vol3/plugins` (x86-64 images today).
 
 The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)). Every number below
 comes from a file in `results/`, produced by the scripts in `tools/` (see "Reproducing the
@@ -120,7 +122,9 @@ cannot be named is still reported (owner `unattributed`).
 
 zram is the default swap on several systems, so a memory image of them can hold idle processes'
 pages compressed in RAM: Fedora has used swap on zram by default since Fedora 33; ChromeOS and
-Android use zram as their swap mechanism; Pop!_OS enables it by default; and systemd's
+Android use zram as their swap mechanism; Pop!_OS, Bazzite, CachyOS and Raspberry Pi OS (since
+its Debian 13 based release) enable it by default, as does Amazon Linux 2023 on EC2 instances
+under 800 MB of RAM; and systemd's
 `zram-generator` makes it a one-file setup anywhere else (sources in `docs/paper.md`, "Where zram is
 deployed"). Ubuntu and Debian do not enable it by default but package it. Servers rarely use zram;
 on an image without zram every plugin's output is unchanged ("No side effects" below). The case it is built for is a desktop, laptop, developer VM or Chromebook-class

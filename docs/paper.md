@@ -65,8 +65,10 @@ That assumption is false on a growing share of Linux systems. zram [K-ZRAMDOC] i
 whose storage is compressed RAM. Used as swap, it turns reclaim into compression: the page leaves
 the process's address space and reappears, compressed, a few kilobytes away in the same physical
 memory. Fedora has configured swap on zram by default since Fedora 33 [FEDORA-ZRAM]; ChromeOS
-and Android use zram as their swap mechanism [CHROMEOS-ZRAM] [ANDROID-MEM]; Pop!_OS enables it by
-default [POPOS-ZRAM]; and the systemd `zram-generator` makes it a one-file configuration elsewhere
+and Android use zram as their swap mechanism [CHROMEOS-ZRAM] [ANDROID-MEM]; Pop!_OS, CachyOS and
+Raspberry Pi OS (since its Debian 13 based release) enable it by default [POPOS-ZRAM]
+[CACHYOS-ZRAM] [RPIOS-ZRAM]; Amazon Linux 2023 enables it on EC2 instances with less than 800 MB
+of RAM [AL2023-ZRAM]; and the systemd `zram-generator` makes it a one-file configuration elsewhere
 [ZRAM-GEN] (section 2.7). On these systems a memory image already contains the swapped pages; the
 tools do not read them.
 
@@ -104,7 +106,11 @@ directories under Fileless Storage (T1027.011) because files there "are mapped d
 not stored on the disk" [MITRE-T1027-011]; BPFDoor copies itself into `/dev/shm` before it runs
 [ELASTIC-BPFDOOR], and the PUMAKIT rootkit's loader writes its payloads to memfds
 (`/memfd:tgt (deleted)`, `/memfd:wpn (deleted)`) and executes them from there [ELASTIC-PUMAKIT].
-When such a file sits idle, reclaim swaps its pages like any anonymous page, into zram, but the
+The technique is spreading: the 2026 QLNX and ShadowHS loaders run their payloads from memory
+through memfds and `/proc/<pid>/fd/<fd>`, and Elastic's September 2026 detection guide states that
+fileless execution on Linux "has moved from niche tradecraft into real-world intrusion chains"
+[TM-QLNX] [CYBLE-SHADOWHS] [ELASTIC-FILELESS]; none of these reports mentions zram, and the link to
+it is ours: a memfd's pages are shmem pages and are swapped like any other. When such a file sits idle, reclaim swaps its pages like any anonymous page, into zram, but the
 swap entry is kept in the file's page cache index rather than in a page table (section 4.9). Stock
 Volatility drops those entries, and its page cache plugins do not list memfds at all, so a payload
 staged in RAM and then compressed is invisible twice over.
@@ -400,10 +406,30 @@ Each statement below is limited to what its source says (all checked 2026-12-11)
   when placed into zRAM" [ANDROID-MEM], and its platform documentation covers zram writeback and,
   from Android 17, a memory management daemon that configures zram [ANDROID-ZRAMWB] [ANDROID-MMD].
 - **Pop!_OS** enables zram by default since January 2023 [POPOS-ZRAM]. **Bazzite** ships a
-  `zram-generator` configuration with `zstd` [BAZZITE-ZRAM]. Arch's `archinstall` offers zram swap
-  with `zstd` [ARCHINSTALL], and Arch's kernel defaults to `zstd` [ARCH-KCONFIG].
-- **Ubuntu** does not enable zram by default as of the 26.04 discussion [UBUNTU-ZRAM]; Debian
-  packages `zram-tools`. On these systems zram appears when an administrator configures it.
+  `zram-generator` configuration with `zstd` and `zram-size = min(ram / 2, 16384)` [BAZZITE-ZRAM].
+  Arch's `archinstall` offers zram swap with `zstd` [ARCHINSTALL], and Arch's kernel defaults to
+  `zstd` [ARCH-KCONFIG].
+- **CachyOS** (Arch based) ships a `zram-generator` configuration with `compression-algorithm =
+  zstd`, `zram-size = ram` and `swap-priority = 100`, and a udev rule that sets `vm.swappiness` to
+  150 and turns zswap off when `zram0` starts [CACHYOS-ZRAM].
+- **Raspberry Pi OS** enables zram swap by default since the Debian 13 (trixie) based release of
+  October 2025: "zram-swap is enabled by default in the released image. ... the default is a
+  'zram+file' configuration" (Richard Oliver of Raspberry Pi, on the release post); the `rpi-swap` package sizes
+  the device at `RamMultiplier=1`, at most `MaxSizeMiB=2048` [RPIOS-ZRAM].
+- **Amazon Linux 2023**: "For instance types with less than 800 MB of RAM, AL2023 (as of AL2023.3
+  or newer) will enable `zram` based swap by default", naming `t4g.nano`, `t3a.nano`, `t3.nano`,
+  `t2.nano` and `t1.micro` [AL2023-ZRAM]. Larger instances do not get it.
+- **Ubuntu** does not enable zram by default as of the 26.04 discussion [UBUNTU-ZRAM], where a
+  participant wrote that "zram should not be in the picture" and Ubuntu's Raspberry Pi desktop
+  images "will continue to use zswap"; Debian packages `zram-tools`. On these systems zram appears
+  when an administrator configures it.
+
+The kernel documents a default `vm.swappiness` of 60 and says that "for in-memory swap, like zram
+or zswap ... values beyond 100 can be considered" [K-SYSCTL-VM]; CachyOS (150) and Pop!_OS (180,
+in its zram script [POPOS-ZRAM]) push anonymous memory into zram harder than that default. Servers
+mostly do not use zram: of the server systems above, only the smallest Amazon Linux 2023 instances
+turn it on. The systems where it is the default are desktops, laptops, Chromebooks, single-board
+computers, handheld PCs and phones.
 
 The kernel's default algorithm for a new zram device has been `lzo-rle` since Linux 5.1 (commit
 ce82f19fd580, "zram: default to lzo-rle instead of lzo", Dave Rodgman), as a constant in
@@ -475,7 +501,14 @@ taken by live acquisition tools are frequently inconsistent and that this affect
 **Android memory forensics.** Android's documentation describes zram as the swap mechanism its
 memory management relies on [ANDROID-MEM], yet we found no published work that reads zram contents
 from an Android memory image (searches for zram, zsmalloc and compressed-swap forensics, 2026-12-11).
-Mobile-systems papers on zram concern performance, not forensics.
+The closest is Arshad et al. [ARSHAD21], who analysed "storage, zram (swap partition), and memory"
+of rooted Android 10 phones after Tor sessions and found in zram "most of the websites/URLs and
+domain names we visited ... most of the search queries we performed, and clipboard content from
+Tor". They read zram live, as a block device through the running kernel, with a commercial tool
+(MOBILedit Forensic Express); they did not decode zsmalloc objects from a RAM image. Their result
+shows that zram holds evidence on a phone; this work reads it from the image, where no running
+kernel is available to do the decompression. Other mobile-systems papers on zram concern
+performance, not forensics.
 
 **Volatility 3.** The framework already has swap plumbing for Windows: `Intel` layers declare a
 `swap_layers` requirement, `WindowsMixin._translate_swap` maps pagefile entries to a configured swap
@@ -1599,6 +1632,8 @@ Linux kernel sources:
 - [K-PAGEMAP] Linux v6.8, `Documentation/admin-guide/mm/pagemap.rst` (bits 0 to 4 swap type,
   5 to 54 swap offset, 62 swapped, 63 present).
   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/admin-guide/mm/pagemap.rst?h=v6.8
+- [K-SYSCTL-VM] Documentation/admin-guide/sysctl/vm.rst (`swappiness`).
+  https://docs.kernel.org/admin-guide/sysctl/vm.html
 - [CGROUP2] Linux v6.8, `Documentation/admin-guide/cgroup-v2.rst`, `memory.reclaim`.
   https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/Documentation/admin-guide/cgroup-v2.rst?h=v6.8
 
@@ -1658,6 +1693,27 @@ Other sources:
   https://github.com/archlinux/archinstall
 - [UBUNTU-ZRAM] Ubuntu Discourse. Will Zram be enabled by default in 26.04?
   https://discourse.ubuntu.com/t/will-zram-be-enabled-by-default-in-26-04/73070
+- [CACHYOS-ZRAM] CachyOS. CachyOS-Settings, `usr/lib/systemd/zram-generator.conf` and
+  `usr/lib/udev/rules.d/30-zram.rules`. https://github.com/CachyOS/CachyOS-Settings
+- [RPIOS-ZRAM] Raspberry Pi. Trixie: the new version of Raspberry Pi OS (release post; comment by
+  Richard Oliver, 7 October 2025).
+  https://www.raspberrypi.com/news/trixie-the-new-version-of-raspberry-pi-os/ ; and `rpi-swap`,
+  `swap.conf(5)` (`Mechanism=auto`, `RamMultiplier`, `MaxSizeMiB`).
+  https://github.com/raspberrypi/rpi-swap
+- [AL2023-ZRAM] Amazon Web Services. Amazon Linux 2023 User Guide, System requirements (zram swap
+  on instance types with less than 800 MB of RAM).
+  https://docs.aws.amazon.com/linux/al2023/ug/system-requirements.html
+- [ARSHAD21] Muhammad Raheel Arshad, Mehdi Hussain, Hasan Tahir, Sana Qadir, Faraz Iqbal Ahmed
+  Memon and Yousra Javed. Forensic Analysis of Tor Browser on Windows 10 and Android 10 Operating
+  Systems. IEEE Access 9 (2021), 141273 to 141294. doi:10.1109/ACCESS.2021.3119724.
+- [TM-QLNX] Trend Micro. Quasar Linux (QLNX): a silent foothold in the software supply chain,
+  4 May 2026.
+  https://www.trendmicro.com/en/research/26/e/quasar-linux-qlnx-a-silent-foothold-in-the-software-supply-chain.html
+- [CYBLE-SHADOWHS] Cyble. ShadowHS: fileless Linux post-exploitation framework, 30 January 2026.
+  https://cyble.com/blog/shadowhs-fileless-linux-post-exploitation-framework/
+- [ELASTIC-FILELESS] Ruben Groenewoud. Linux Detection Engineering: Fileless Execution. Elastic
+  Security Labs, 1 September 2026.
+  https://www.elastic.co/security-labs/threat-command/memfd-create-linux-fileless-execution
 - [PFB19] Fabio Pagani, Oleksii Fedorov and Davide Balzarotti. Introducing the temporal dimension
   to memory forensics. ACM Transactions on Privacy and Security 22(2), article 9, 2019.
   doi:10.1145/3310355. https://www.s3.eurecom.fr/docs/tops19_pagani.pdf

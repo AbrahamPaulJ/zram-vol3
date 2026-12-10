@@ -35,5 +35,8 @@
   "33": "Fedora release number (zram default since Fedora 33)",
   "6.13": "kernel version (last with the page-array swap_cgroup layout)",
   "6.14": "kernel version (zpdesc, flat swap_cgroup array)",
-  "6.19": "kernel version (Fedora, mem_cgroup_ids)"
+  "6.19": "kernel version (Fedora, mem_cgroup_ids)",
+  "2023": "product name: Amazon Linux 2023",
+  "800": "Amazon Linux 2023 threshold for zram by default, MB of RAM (AWS docs, paper section 2.7)",
+  "13": "Debian release number (Raspberry Pi OS trixie is Debian 13 based)"
 }
