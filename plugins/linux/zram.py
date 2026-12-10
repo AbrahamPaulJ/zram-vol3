@@ -603,10 +603,24 @@ def _shmem_requirements() -> List[interfaces.configuration.RequirementInterface]
         requirements.VersionRequirement(
             name="linuxutils", component=linux.LinuxUtilities, version=(2, 0, 0)
         ),
+        # The three selections below are applied before any page of a file is read, so each
+        # skips the XArray walk, decompression and (with --dump) the file writes of every other
+        # file; --filters would only hide rows after all of that work.
         requirements.ListRequirement(
             name="pid",
             description="Only files that these PIDs hold open or mapped",
             element_type=int,
+            optional=True,
+        ),
+        requirements.StringRequirement(
+            name="path",
+            description="Only the file with this path (skips reading every other file)",
+            optional=True,
+        ),
+        requirements.BooleanRequirement(
+            name="swapped",
+            description="Only files with pages in swap (skips reading the others)",
+            default=False,
             optional=True,
         ),
     ]
@@ -615,21 +629,27 @@ def _shmem_requirements() -> List[interfaces.configuration.RequirementInterface]
 def _shmem_files(
     context: interfaces.context.ContextInterface,
     kernel_module_name: str,
-    pids: Optional[List[int]],
+    config: interfaces.configuration.HierarchicalDict,
 ) -> Iterator[Tuple[shmem.ShmemReader, shmem.ShmemFile, List[int]]]:
-    """(reader, file, sorted holder PIDs) for every shmem file, or those the PIDs hold.
+    """(reader, file, sorted holder PIDs) for every shmem file that passes the selections.
 
-    ``--pid`` selects by holder (fd table or mapping), which the rows cannot express as a
-    ``--filters`` match on one column, and it skips reading the other files' pages.
+    ``--pid`` selects by holder (fd table or mapping), ``--path`` by path and ``--swapped`` by
+    the inode's swap counters, all known before the file's pages are read.
     """
     if ZramUtilities.zram_kernel_layer(context, kernel_module_name) is None:
         vollog.warning(NOT_ACTIVE + ": swapped shmem pages are listed but not read")
     held = ZramUtilities.shmem_holders(context, kernel_module_name)
     reader = ZramUtilities.shmem_reader(context, kernel_module_name)
-    wanted = set(pids or [])
+    wanted = set(config.get("pid", None) or [])
+    wanted_path = config.get("path", None)
+    swapped_only = config.get("swapped", False)
     for shmem_file in reader.files():
         pids_holding = held.get(shmem_file.inode, set())
         if wanted and not wanted & pids_holding:
+            continue
+        if wanted_path is not None and shmem_file.path != wanted_path:
+            continue
+        if swapped_only and not (shmem_file.on_swaplist or shmem_file.swapped):
             continue
         yield reader, shmem_file, sorted(pids_holding)
 
@@ -657,7 +677,7 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
         dump = self.config.get("dump", False)
         absent = renderers.NotApplicableValue
         for reader, shmem_file, pids in _shmem_files(
-            self.context, self.config["kernel"], self.config.get("pid", None)
+            self.context, self.config["kernel"], self.config
         ):
             counts = dict.fromkeys(
                 (
@@ -799,7 +819,7 @@ class ShmemPages(interfaces.plugins.PluginInterface):
     def _generator(self):
         absent = renderers.NotApplicableValue
         for reader, shmem_file, _ in _shmem_files(
-            self.context, self.config["kernel"], self.config.get("pid", None)
+            self.context, self.config["kernel"], self.config
         ):
             try:
                 for page in reader.pages(shmem_file):
