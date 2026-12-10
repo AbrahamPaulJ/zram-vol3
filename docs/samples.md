@@ -2,9 +2,9 @@
 
 Download: **SAMPLES_URL** (placeholder until the samples are published).
 
-Seven memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
-D for the translation layer, and three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
-owners. Each is an ELF
+Eight memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
+D for the translation layer, three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
+owners, and sample F, a stock Fedora 44 image with a fileless-staging scenario. Each is an ELF
 core written by QMP `dump-guest-memory` with the guest paused, so the image is consistent (no
 smear). Each comes with the symbol file (ISF) of its kernel, which includes the zram module's
 types, and the ground truth recorded inside the guest. The guest is a disposable VM made for these
@@ -20,16 +20,20 @@ the images.
 | `C-6.1.elf.xz` | sample C | 158,547,828 |
 | `D-6.8.elf.xz` | sample D | 306,062,764 |
 | `U3-probe-6.1.elf.xz`, `U3-probe-6.8.elf.xz`, `U3-probe-7.0.elf.xz` | U3 probe images | 74,612,572 / 109,039,236 / 141,756,144 |
+| `F-fedora44.elf.xz` | sample F (stock Fedora 44, 6.19.10-300.fc44.x86_64) | 122,768,844 |
 | `6.8.0-147-generic.json.xz` | ISF for A, D and the 6.8 probe (vmlinux plus zram.ko types) | 3,334,976 |
 | `7.0.0-43-generic.json.xz` | ISF for B and the 7.0 probe | 3,839,060 |
 | `6.1.0-58-cloud-amd64.json.xz` | ISF for C and the 6.1 probe | 1,803,384 |
+| `6.19.10-300.fc44.x86_64.json.xz` | ISF for F | 3,641,744 |
 | `A-6.8.truth.tar.xz`, `B-7.0.0-43.truth.tar.xz`, `C-6.1.truth.tar.xz` | ground-truth folder of each lab sample | 684,592 / 682,940 / 668,720 |
 | `D-6.8.truth.tar.xz` | ground-truth folder of sample D | 3,413,120 |
+| `F-fedora44.truth.tar.xz` | ground-truth folder of sample F (502 files, 70,658,245 bytes unpacked) | 11,568,920 |
 | `U3-probe-6.1.truth.tar.xz`, `U3-probe-6.8.truth.tar.xz`, `U3-probe-7.0.truth.tar.xz` | ground-truth folder of each probe | 115,736 / 115,528 / 124,796 |
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
+| `fileless_toy.yar` | the YARA rule used on sample F | 1,397 |
 | `SHA256SUMS` | SHA-256 of every file above | |
 
-Total: 1,684,779,678 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
+Total: 1,822,760,938 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
 compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
 dump time (below).
@@ -37,8 +41,9 @@ dump time (below).
 ```
 sha256sum -c SHA256SUMS
 xz -dk A-6.8.elf.xz                     # 2,164,459,643 bytes; about 2 GiB per image once decompressed
-mkdir -p S/68 S/70 S/61 T
+mkdir -p S/68 S/70 S/61 S/619 T
 cp 6.8.0-147-generic.json.xz S/68/; cp 7.0.0-43-generic.json.xz S/70/; cp 6.1.0-58-cloud-amd64.json.xz S/61/
+cp 6.19.10-300.fc44.x86_64.json.xz S/619/
 for f in *.truth.tar.xz; do tar -C T -xJf "$f"; done
 ```
 
@@ -53,6 +58,7 @@ One ISF per directory: Volatility picks the ISF by banner from the directory giv
 | `U3-probe-6.1.elf` | 2,164,394,051 | `56acca707c62452942fc515c9e49b7a39b8da73dc40d90ea6b9091d92181a5c1` |
 | `U3-probe-6.8.elf` | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
+| `F-fedora44.elf` | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
 
 ## Lab samples A, B, C: what they prove
 
@@ -175,3 +181,30 @@ before and after the dump), `truth_before.json` (before reclaim), `summary*.txt`
 (no entry changed across the dump), `thp_settings.txt`, `reclaim.txt`, `zram_setup.txt`,
 `timings.txt`, `dump_truth/` (process list, modules, kernel), the output of the throwaway check
 plugin used before the entry's plugins existed (`u3check.txt`) and `sha256.txt`.
+
+## Scenario sample F: what it proves
+
+**Sample F: stock Fedora 44, kernel 6.19.10-300.fc44.x86_64, 2 GB guest, zram exactly as Fedora ships it.** F shows the
+plugins work on an unmodified distro default (`zram-generator-defaults`: `zram0`, 1.9 GiB disksize, `lzo-rle`,
+swappiness 60, SELinux enforcing, systemd-oomd on), and on a fileless-staging scenario in the PUMAKIT / BPFDoor
+pattern: a benign static ELF run from a memfd (`/memfd:zfl-tgt (deleted)`, no fd held), a second one run from
+`/dev/shm/zfl-b` and unlinked, and a 512 KiB config blob left on tmpfs, plus two 768-page heap buffers carrying a fake
+C2 URL and key. After the idle and the top-up reclaim every staged page (181 + 181 + 128 file pages, 768 + 768 buffer
+pages) is in zram: 34,649 slots in use in the image, 0 unattributed by our plugins. Expected outputs
+(`results/fileless_F-fedora44.json`):
+
+- Stock Volatility 3 sees the processes (`pslist`: 2483 `memfd:zfl-tgt`, 2513 `zfl-b`) and names the mappings, but
+  recovers nothing: `proc.Maps --dump` 0 of 180 exe pages and 0 of 768 buffer pages equal the fill-time content,
+  `VmaYaraScan` 0 hits, `pagecache.Files` does not list the memfd at all, lists the unlinked `/dev/shm/zfl-b` and the
+  blob with 0 cached pages, and `InodePages --find` on the blob returns a 0-byte file.
+- With the plugins: `linux.zram.ShmemFiles --dump` lists the memfd (Unlinked, Size 739,256, Holder PID 2483), the
+  deleted shm ELF (Holder 2513) and the blob (no holder) and writes all three with sha256 equal to the staged files
+  (`66f3ca5e...`, `223283c2...`, `9cbc8826...`), 181 / 181 / 128 pages each equal to fill time. `ShmemPages` shows
+  Source zram on exactly those pages. `linux.zram.YaraScan` with `fileless_toy.yar` finds `$c2` 768 and `$key` 769 per
+  payload (equal to truth), each with owner PID and exact VA, the ELF page 139 hits (`$c2`, `$key`, `$banner`) owned by
+  the shmem file, and the blob's `$c2` 16 / `$key` 16 / `$magic` 128 on pages 0, 8, ..., 120. Every staged slot has an
+  owner and the cgroup `/system.slice/zfl-stager.service`. Truth for all of it is in `F-fedora44.truth.tar.xz`
+  (`fileless/state.json`, `truth.json`, `verify.json`, `vol/analysis.json`).
+- SHA-256 of the raw image: `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7`. Uses the ISF
+  `6.19.10-300.fc44.x86_64.json.xz` and the rule `fileless_toy.yar`. Not covered here: recompression (all slot
+  priority bits are 0 on F).

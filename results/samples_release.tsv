@@ -17,4 +17,8 @@ U3-probe-6.8.elf.xz	109039236	246	2164459643
 U3-probe-6.8.truth.tar.xz	115528		378306
 U3-probe-7.0.elf.xz	141756144	280	2164459643
 U3-probe-7.0.truth.tar.xz	124796		388228
-total	1684779678		
+F-fedora44.elf.xz	122768844	197	2164459643
+F-fedora44.truth.tar.xz	11568920		70658245
+6.19.10-300.fc44.x86_64.json.xz	3641744		
+fileless_toy.yar	1397		
+total	1822760938		

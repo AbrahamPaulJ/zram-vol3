@@ -914,6 +914,7 @@ published]; file names, compressed sizes and the expected `check_truth.py` outpu
 | U3 probe 6.1 | Debian 12, `6.1.0-58-cloud-amd64` | one 1 GB device, lzo-rle | shmem files and slot owners (section 6.8) |
 | U3 probe 6.8 | Ubuntu 24.04, `6.8.0-147-generic` | as above | as above |
 | U3 probe 7.0 | Ubuntu 24.04 HWE, `7.0.0-43-generic` | as above | as above, and 2 MiB swap entries |
+| F | Fedora 44, `6.19.10-300.fc44.x86_64` | Fedora's `zram-generator-defaults`: one device, lzo-rle, 1.9 GiB | scenario: fileless staging on a stock distro (`results/fileless_F-fedora44.json`) |
 
 | Sample | Image bytes | SHA-256 |
 |---|---|---|
@@ -924,6 +925,7 @@ published]; file names, compressed sizes and the expected `check_truth.py` outpu
 | U3 probe 6.1 | 2,164,394,051 | `56acca707c62452942fc515c9e49b7a39b8da73dc40d90ea6b9091d92181a5c1` |
 | U3 probe 6.8 | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | U3 probe 7.0 | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
+| F | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
 
 The current Ubuntu HWE kernel when B was made was 7.0.0-44, for which no debug symbol package had
 been published yet, so B uses 7.0.0-43. None of the three kernel builds sets

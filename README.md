@@ -157,9 +157,10 @@ git clone <this repository> zram-vol3
 
 ## Samples and symbols
 
-Seven memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
+Eight memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
 symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums: A to D for the
-layer, and the three U3 probe images for the shmem plugins and slot owners. Download:
+layer, the three U3 probe images for the shmem plugins and slot owners, and F, a stock Fedora 44
+image with a fileless-staging scenario. Download:
 **SAMPLES_URL** (placeholder until the samples are published). What each sample proves and the
 output to expect: [`docs/samples.md`](docs/samples.md).
 
@@ -172,11 +173,12 @@ output to expect: [`docs/samples.md`](docs/samples.md).
 | `U3-probe-6.1.elf` (U3 probe) | Debian 12, 6.1.0-58-cloud-amd64 | one device, lzo-rle | 2,164,394,051 (74,612,572) | `56acca707c62452942fc515c9e49b7a39b8da73dc40d90ea6b9091d92181a5c1` |
 | `U3-probe-6.8.elf` (U3 probe) | Ubuntu 24.04, 6.8.0-147-generic | as above | 2,164,459,643 (109,039,236) | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` (U3 probe) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as above | 2,164,459,643 (141,756,144) | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
+| `F-fedora44.elf` (stock Fedora, fileless scenario) | Fedora 44, 6.19.10-300.fc44.x86_64 | Fedora's `zram-generator-defaults`: one device, lzo-rle | 2,164,459,643 (122,768,844) | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
 
 Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first. The whole set, with ISFs,
-truth archives and `SHA256SUMS`, is 1,684,779,678 bytes (`results/samples_release.tsv`). The ISF must
+truth archives and `SHA256SUMS`, is 1,822,760,938 bytes (`results/samples_release.tsv`). The ISF must
 include zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the
-probes share the ISFs of C, A and B). Put it in a directory and pass that directory with `-s` (or copy it under
+probes share the ISFs of C, A and B; F has its own). Put it in a directory and pass that directory with `-s` (or copy it under
 `volatility3/symbols/linux/`).
 
 To build an ISF for your own image:
