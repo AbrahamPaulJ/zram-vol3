@@ -1,21 +1,27 @@
 # This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
 # which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
 #
-"""zram plugins: devices, per-process swapped pages, coverage, and every stored slot."""
+"""zram plugins: devices, per-process swapped pages, coverage, every stored slot with its owner,
+shmem (tmpfs, /dev/shm, memfd) files and pages, and YARA over every slot."""
 
 import hashlib
 import logging
-from typing import List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
 from volatility3.framework.renderers import format_hints
-from volatility3.plugins.linux import pslist
-from volatility3.plugins.zram_support import discovery, layers, swap_pte
+from volatility3.plugins.linux import mountinfo, pslist
+from volatility3.plugins.zram_support import discovery, kernel, layers, owners, shmem, swap_pte
 from volatility3.plugins.zram_support import zram as zram_support
 
 vollog = logging.getLogger(__name__)
+
+try:
+    from volatility3.plugins import yarascan
+except ImportError:  # neither yara-x nor yara-python: linux.zram.YaraScan is not offered
+    yarascan = None
 
 _NOT_ACTIVE = (
     "The zram layer is not active on the kernel layer: there is no zram swap area, the ISF lacks "
@@ -373,18 +379,120 @@ class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
         )
 
 
-class Slots(interfaces.plugins.PluginInterface):
-    """Lists every used slot of every zram swap device, independent of processes."""
+def _owner_columns(owner: owners.Owner, cgroup: Optional[str]):
+    """The owner part of a Slots / YaraScan row (absent values where a field does not apply)."""
+    absent = renderers.NotApplicableValue
+    return (
+        owner.kind,
+        _absent(owner.pid, absent),
+        _absent(owner.comm, absent),
+        format_hints.Hex(owner.address) if owner.address is not None else absent(),
+        format_hints.Hex(owner.inode) if owner.inode is not None else absent(),
+        _absent(owner.path, absent) if owner.kind == owners.OWNER_SHMEM else absent(),
+        _absent(owner.page_index, absent),
+        _absent(cgroup, renderers.NotAvailableValue),
+    )
 
-    _required_framework_version = (2, 28, 0)
-    _version = (1, 0, 0)
+
+_OWNER_COLUMNS = [
+    ("Owner", str),
+    ("PID", int),
+    ("Comm", str),
+    ("Virtual address", format_hints.Hex),
+    ("Inode", format_hints.Hex),
+    ("File", str),
+    ("File page", int),
+    ("Cgroup", str),
+]
+
+
+class _OwnerIndexMixin:
+    """Builds the slot owner index once per run (Slots and YaraScan)."""
 
     @classmethod
-    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+    def _owner_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
         return [
             requirements.ModuleRequirement(
                 name="kernel", description="Linux kernel", architectures=["Intel64"]
             ),
+            requirements.VersionRequirement(
+                name="pslist", component=pslist.PsList, version=(4, 0, 0)
+            ),
+            requirements.VersionRequirement(
+                name="mountinfo", component=mountinfo.MountInfo, version=(1, 2, 0)
+            ),
+            requirements.BooleanRequirement(
+                name="no_owners",
+                description="Skip owner attribution (no process or shmem walk)",
+                default=False,
+                optional=True,
+            ),
+        ]
+
+    @classmethod
+    def build_owner_index(
+        cls, context: interfaces.context.ContextInterface, kernel_module_name: str
+    ) -> Tuple[owners.SlotOwnerIndex, owners.SwapCgroups]:
+        """(a) every process swap PTE, (b) every shmem swap entry; plus the swap cgroup reader."""
+        module = context.modules[kernel_module_name]
+        index = owners.SlotOwnerIndex()
+        tasks = list(pslist.PsList.list_tasks(context, kernel_module_name))
+        index.add_processes(context, tasks)
+        reader = shmem.ShmemReader(
+            context, module, _mount_points(context, kernel_module_name, module)
+        )
+        index.add_shmem(reader, reader.files())
+        vollog.info(f"slot owner index: {index.stats}")
+        return index, owners.SwapCgroups(module)
+
+    def _owners_for(self, index, swap_layer, swap_type: int, slot: int) -> List[owners.Owner]:
+        found = index.owners(swap_type, slot) if index is not None else []
+        if found:
+            return found
+        if index is not None and swap_layer is not None:
+            if swap_layer.swap_cache_pfn(slot) is not None:
+                return [owners.Owner(owners.OWNER_SWAP_CACHE)]
+        return [owners.Owner(owners.OWNER_NONE)]
+
+
+def _mount_points(context, kernel_module_name: str, module) -> Dict[int, str]:
+    """Superblock address (canonical) -> first mount point seen in any mount namespace."""
+    layer = context.layers[module.layer_name]
+    result: Dict[int, str] = {}
+    try:
+        for superblock, mount_point in mountinfo.MountInfo.get_superblocks(
+            context=context, vmlinux_module_name=kernel_module_name
+        ):
+            result.setdefault(
+                layer.canonicalize(superblock.vol.offset & layer.address_mask), mount_point
+            )
+    except exceptions.InvalidAddressException as excp:
+        vollog.debug(f"mount table walk stopped: {excp}")
+    return result
+
+
+def _swap_layers(context, module) -> Dict[int, object]:
+    layer = context.layers[module.layer_name]
+    if not isinstance(layer, layers.ZramSwapMixin):
+        return {}
+    result = {}
+    for swap_type in range(discovery.MAX_SWAPFILES):
+        name = layer.swap_layer_for(swap_type)
+        if name:
+            result[swap_type] = context.layers[name]
+    return result
+
+
+class Slots(_OwnerIndexMixin, interfaces.plugins.PluginInterface):
+    """Lists every used slot of every zram swap device and who owns it (process page, shmem file
+    page, memory cgroup)."""
+
+    _required_framework_version = (2, 28, 0)
+    _version = (2, 0, 0)
+
+    @classmethod
+    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return cls._owner_requirements() + [
             requirements.BooleanRequirement(
                 name="dump",
                 description="Write each readable slot's page to a file",
@@ -396,7 +504,12 @@ class Slots(interfaces.plugins.PluginInterface):
     def _generator(self):
         module = self.context.modules[self.config["kernel"]]
         absent = renderers.NotApplicableValue
+        index, cgroups = None, owners.SwapCgroups(module)
+        if not self.config.get("no_owners", False):
+            index, cgroups = self.build_owner_index(self.context, self.config["kernel"])
+        swap_layers = _swap_layers(self.context, module)
         for area, device in discovery.zram_devices(self.context, module):
+            swap_layer = swap_layers.get(area.swap_type)
             for slot in device.iter_slots():
                 if slot.state == zram_support.STATE_EMPTY:
                     continue
@@ -417,22 +530,28 @@ class Slots(interfaces.plugins.PluginInterface):
                     if slot.state in (zram_support.STATE_COMPRESSED, zram_support.STATE_HUGE)
                     else absent()
                 )
-                yield (
-                    0,
-                    (
-                        area.swap_type,
-                        _absent(area.disk_name),
-                        slot.index,
-                        state,
-                        _absent(slot.algorithm, absent),
-                        size,
-                        format_hints.Hex(slot.handle)
-                        if slot.state != zram_support.STATE_SAME
-                        else absent(),
-                        digest,
-                        file_output,
-                    ),
+                base = (
+                    area.swap_type,
+                    _absent(area.disk_name),
+                    slot.index,
+                    state,
+                    _absent(slot.algorithm, absent),
+                    size,
+                    format_hints.Hex(slot.handle)
+                    if slot.state != zram_support.STATE_SAME
+                    else absent(),
+                    digest,
+                    file_output,
                 )
+                if index is None:
+                    no_owner = (renderers.NotAvailableValue(),) * 7
+                    cgroup = cgroups.cgroup(area.swap_type, slot.index)
+                    yield 0, base + no_owner + (_absent(cgroup, renderers.NotAvailableValue),)
+                    continue
+                cgroup = cgroups.cgroup(area.swap_type, slot.index)
+                found = self._owners_for(index, swap_layer, area.swap_type, slot.index)
+                for depth, owner in enumerate(found):
+                    yield min(depth, 1), base + _owner_columns(owner, cgroup)
 
     def run(self):
         return renderers.TreeGrid(
@@ -446,6 +565,321 @@ class Slots(interfaces.plugins.PluginInterface):
                 ("Handle", format_hints.Hex),
                 ("SHA-256", str),
                 ("File output", str),
+            ]
+            + _OWNER_COLUMNS,
+            self._generator(),
+        )
+
+
+class _ShmemMixin:
+    """Shared by ShmemFiles and ShmemPages."""
+
+    @classmethod
+    def _shmem_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return [
+            requirements.ModuleRequirement(
+                name="kernel", description="Linux kernel", architectures=["Intel64"]
+            ),
+            requirements.VersionRequirement(
+                name="pslist", component=pslist.PsList, version=(4, 0, 0)
+            ),
+            requirements.VersionRequirement(
+                name="mountinfo", component=mountinfo.MountInfo, version=(1, 2, 0)
+            ),
+            requirements.ListRequirement(
+                name="pid",
+                description="Only files that these PIDs hold open or mapped",
+                element_type=int,
+                optional=True,
+            ),
+            requirements.StringRequirement(
+                name="path", description="Only the file with this path", optional=True
+            ),
+            requirements.BooleanRequirement(
+                name="swapped",
+                description="Only files with at least one page in swap",
+                default=False,
+                optional=True,
+            ),
+        ]
+
+    def _shmem_files(self):
+        """Yields (reader, file, holder PIDs) after the filters."""
+        kernel_name = self.config["kernel"]
+        module = self.context.modules[kernel_name]
+        if not isinstance(self.context.layers[module.layer_name], layers.ZramSwapMixin):
+            vollog.warning(_NOT_ACTIVE + ": swapped shmem pages are listed but not read")
+        tasks = list(pslist.PsList.list_tasks(self.context, kernel_name))
+        held = shmem.holders(self.context, kernel_name, tasks)
+        reader = shmem.ShmemReader(
+            self.context, module, _mount_points(self.context, kernel_name, module)
+        )
+        pids = set(self.config.get("pid", None) or [])
+        wanted_path = self.config.get("path", None)
+        swapped_only = self.config.get("swapped", False)
+        for shmem_file in reader.files():
+            pids_holding = held.get(shmem_file.inode, set())
+            if pids and not pids & pids_holding:
+                continue
+            if wanted_path is not None and shmem_file.path != wanted_path:
+                continue
+            if swapped_only and not (shmem_file.on_swaplist or shmem_file.swapped):
+                continue
+            yield reader, shmem_file, sorted(pids_holding)
+
+
+class ShmemFiles(_ShmemMixin, interfaces.plugins.PluginInterface):
+    """Lists tmpfs, /dev/shm, memfd, SysV shm and shared anonymous files with the pages the zram
+    layer recovers from swap; --dump writes each file with its swapped pages filled in."""
+
+    _required_framework_version = (2, 28, 0)
+    _version = (1, 0, 0)
+
+    @classmethod
+    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return cls._shmem_requirements() + [
+            requirements.BooleanRequirement(
+                name="dump",
+                description="Write each file (resident and recovered pages, holes as zeros)",
+                default=False,
+                optional=True,
+            ),
+        ]
+
+    def _generator(self):
+        dump = self.config.get("dump", False)
+        for reader, shmem_file, pids in self._shmem_files():
+            counts = dict.fromkeys(
+                ("resident", "swapped", "recovered", "swap cache", "unreadable", "pages"), 0
+            )
+            digest = hashlib.sha256()
+            handle_out = None
+            file_output = renderers.NotApplicableValue()
+            if dump:
+                base_name = (shmem_file.name or "noname").replace("/", "_")
+                file_output = f"shmem.{shmem_file.inode:#x}.{base_name}.dmp"
+                handle_out = self.open(file_output)
+            try:
+                position = 0
+                size = shmem_file.size
+                for page in reader.pages(shmem_file):
+                    counts["pages"] += 1
+                    if page.swapped:
+                        counts["swapped"] += 1
+                        if page.readable:
+                            counts["recovered"] += 1
+                        if page.source == shmem.SOURCE_SWAP_CACHE:
+                            counts["swap cache"] += 1
+                    elif page.source == shmem.SOURCE_RESIDENT:
+                        counts["resident"] += 1
+                    if not page.readable:
+                        counts["unreadable"] += 1
+                    start = page.index * kernel.PAGE_SIZE
+                    gap = bytes(start - position)
+                    data = page.data if page.readable else bytes(kernel.PAGE_SIZE)
+                    data = data[: max(0, size - start)]
+                    digest.update(gap)
+                    digest.update(data)
+                    if handle_out is not None:
+                        handle_out.write(gap)
+                        handle_out.write(data)
+                    position = start + len(data)
+                tail = bytes(max(0, size - position))
+                digest.update(tail)
+                if handle_out is not None:
+                    handle_out.write(tail)
+            except exceptions.InvalidAddressException as excp:
+                vollog.debug(f"inode {shmem_file.inode:#x}: {excp}")
+                counts["unreadable"] += 1
+            finally:
+                if handle_out is not None:
+                    handle_out.close()
+            holes = shmem_file.npages - counts["pages"]
+            sha = digest.hexdigest() if not counts["unreadable"] else renderers.UnreadableValue()
+            yield (
+                0,
+                (
+                    format_hints.Hex(shmem_file.superblock),
+                    shmem_file.device,
+                    _absent(shmem_file.mount_point, renderers.NotApplicableValue),
+                    format_hints.Hex(shmem_file.inode),
+                    shmem_file.ino,
+                    shmem_file.kind,
+                    _absent(shmem_file.path),
+                    shmem_file.unlinked,
+                    shmem_file.size,
+                    shmem_file.npages,
+                    counts["resident"],
+                    counts["swapped"],
+                    counts["recovered"],
+                    counts["swap cache"],
+                    counts["unreadable"],
+                    holes,
+                    shmem_file.on_swaplist,
+                    ",".join(str(pid) for pid in pids) or renderers.NotAvailableValue(),
+                    sha,
+                    file_output,
+                ),
+            )
+
+    def run(self):
+        return renderers.TreeGrid(
+            [
+                ("Superblock", format_hints.Hex),
+                ("Device", str),
+                ("Mount point", str),
+                ("Inode", format_hints.Hex),
+                ("Inode number", int),
+                ("Kind", str),
+                ("Path", str),
+                ("Unlinked", bool),
+                ("Size", int),
+                ("Pages", int),
+                ("Resident", int),
+                ("Swapped", int),
+                ("Recovered", int),
+                ("In swap cache", int),
+                ("Unreadable", int),
+                ("Holes", int),
+                ("On shmem_swaplist", bool),
+                ("Holder PIDs", str),
+                ("SHA-256", str),
+                ("File output", str),
             ],
             self._generator(),
         )
+
+
+class ShmemPages(_ShmemMixin, interfaces.plugins.PluginInterface):
+    """Lists every page of tmpfs, /dev/shm, memfd and other shmem files: resident or in swap, and
+    where its data was read from."""
+
+    _required_framework_version = (2, 28, 0)
+    _version = (1, 0, 0)
+
+    @classmethod
+    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return cls._shmem_requirements()
+
+    def _generator(self):
+        absent = renderers.NotApplicableValue
+        for reader, shmem_file, _ in self._shmem_files():
+            try:
+                for page in reader.pages(shmem_file):
+                    yield (
+                        0,
+                        (
+                            format_hints.Hex(shmem_file.inode),
+                            _absent(shmem_file.path),
+                            page.index,
+                            page.source,
+                            page.order,
+                            _absent(page.swap_type, absent),
+                            _absent(page.swap_offset, absent),
+                            format_hints.Hex(page.pfn) if page.pfn is not None else absent(),
+                            hashlib.sha256(page.data).hexdigest()
+                            if page.readable
+                            else renderers.UnreadableValue(),
+                        ),
+                    )
+            except exceptions.InvalidAddressException as excp:
+                vollog.debug(f"inode {shmem_file.inode:#x}: {excp}")
+
+    def run(self):
+        return renderers.TreeGrid(
+            [
+                ("Inode", format_hints.Hex),
+                ("Path", str),
+                ("Page index", int),
+                ("Source", str),
+                ("Entry order", int),
+                ("Swap type", int),
+                ("Swap offset", int),
+                ("PFN", format_hints.Hex),
+                ("SHA-256", str),
+            ],
+            self._generator(),
+        )
+
+
+if yarascan is not None:
+
+    class YaraScan(_OwnerIndexMixin, interfaces.plugins.PluginInterface):
+        """Scans every used zram slot with YARA rules and names each hit's owner (process page,
+        shmem file page, memory cgroup)."""
+
+        _required_framework_version = (2, 28, 0)
+        _version = (1, 0, 0)
+
+        @classmethod
+        def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+            return (
+                cls._owner_requirements()
+                + yarascan.YaraScan.get_yarascan_option_requirements()
+                + [
+                    requirements.VersionRequirement(
+                        name="yarascanner", component=yarascan.YaraScanner, version=(2, 1, 1)
+                    ),
+                    requirements.VersionRequirement(
+                        name="yarascan", component=yarascan.YaraScan, version=(2, 0, 0)
+                    ),
+                ]
+            )
+
+        def _generator(self):
+            rules = yarascan.YaraScan.process_yara_options(dict(self.config))
+            if rules is None:
+                return
+            scanner = yarascan.YaraScanner(rules=rules)
+            module = self.context.modules[self.config["kernel"]]
+            index, cgroups = None, owners.SwapCgroups(module)
+            if not self.config.get("no_owners", False):
+                index, cgroups = self.build_owner_index(self.context, self.config["kernel"])
+            swap_layers = _swap_layers(self.context, module)
+            for area, device in discovery.zram_devices(self.context, module):
+                swap_layer = swap_layers.get(area.swap_type)
+                for slot in device.iter_slots():
+                    if slot.state not in zram_support.READABLE_STATES:
+                        continue
+                    try:
+                        data = device.read_slot(slot.index).data
+                    except zram_support.ZramError:
+                        continue
+                    for offset, rule, component, value in scanner(data, 0):
+                        cgroup = cgroups.cgroup(area.swap_type, slot.index)
+                        found = self._owners_for(index, swap_layer, area.swap_type, slot.index)
+                        for depth, owner in enumerate(found):
+                            columns = _owner_columns(owner, cgroup)
+                            if owner.address is not None:
+                                columns = (
+                                    columns[:3]
+                                    + (format_hints.Hex(owner.address + offset),)
+                                    + columns[4:]
+                                )
+                            hit = format_hints.HexBytes(value)
+                            yield (
+                                min(depth, 1),
+                                (
+                                    area.swap_type,
+                                    slot.index,
+                                    offset,
+                                    rule,
+                                    component,
+                                    hit,
+                                )
+                                + columns,
+                            )
+
+        def run(self):
+            return renderers.TreeGrid(
+                [
+                    ("Swap type", int),
+                    ("Slot", int),
+                    ("Offset in page", int),
+                    ("Rule", str),
+                    ("Component", str),
+                    ("Value", format_hints.HexBytes),
+                ]
+                + _OWNER_COLUMNS,
+                self._generator(),
+            )
