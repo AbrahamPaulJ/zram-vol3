@@ -1,0 +1,164 @@
+{
+ "pid": 1436,
+ "swap_entries": {
+  "checked": 427,
+  "matched": 427
+ },
+ "strings": {
+  "checked": 21,
+  "matched": 21
+ },
+ "rows": [
+  {
+   "hist_entry": "0x61d49c8b17c0",
+   "hist_entry_page": "swapped (type 0, slot 68365)",
+   "line_ptr": "0x61d49c991100",
+   "line_page": "swapped (type 0, slot 12655)",
+   "line": "unset HISTFILE",
+   "timestamp_ptr": "0x61d49c8b21a0",
+   "timestamp": "#1796919727",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c8a1a20",
+   "hist_entry_page": "swapped (type 0, slot 45363)",
+   "line_ptr": "0x61d49c8aeaf0",
+   "line_page": "swapped (type 0, slot 45211)",
+   "line": "id",
+   "timestamp_ptr": "0x61d49c9387e0",
+   "timestamp": "#1796919729",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c8b30c0",
+   "hist_entry_page": "swapped (type 0, slot 12658)",
+   "line_ptr": "0x61d49c8a7a70",
+   "line_page": "swapped (type 0, slot 61443)",
+   "line": "whoami",
+   "timestamp_ptr": "0x61d49c8b3500",
+   "timestamp": "#1796919731",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c8bfa48",
+   "hist_entry_page": "swapped (type 0, slot 68595)",
+   "line_ptr": "0x61d49c97efe0",
+   "line_page": "swapped (type 0, slot 68515)",
+   "line": "part))",
+   "timestamp_ptr": "0x61d49c8a89a0",
+   "timestamp": "#1796919733",
+   "typed": false,
+   "context_before": "sx|ASX|mng|MNG|srt|m[eo]d|M[EO]D|s[3t]m|S[3T]M|it|IT|xm|XM)|+([0-9]).@(vdr|VDR))?(.@(crdownload|"
+  },
+  {
+   "hist_entry": "0x61d49c985030",
+   "hist_entry_page": "swapped (type 0, slot 68596)",
+   "line_ptr": "0x61d49c8a1a00",
+   "line_page": "swapped (type 0, slot 45363)",
+   "line": "uname -a",
+   "timestamp_ptr": "0x61d49c8a89a0",
+   "timestamp": "#1796919733",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c93da10",
+   "hist_entry_page": "swapped (type 0, slot 68479)",
+   "line_ptr": "0x61d49c8f4300",
+   "line_page": "swapped (type 0, slot 12653)",
+   "line": "cat /etc/passwd",
+   "timestamp_ptr": "0x61d49c991220",
+   "timestamp": "#1796919735",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c9b05a0",
+   "hist_entry_page": "swapped (type 0, slot 45222)",
+   "line_ptr": "0x61d49c9b1210",
+   "line_page": "swapped (type 0, slot 61834)",
+   "line": "ss -tlnp",
+   "timestamp_ptr": "0x61d49c9b0580",
+   "timestamp": "#1796919738",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c9b1230",
+   "hist_entry_page": "swapped (type 0, slot 61834)",
+   "line_ptr": "0x61d49c9a8530",
+   "line_page": "swapped (type 0, slot 12657)",
+   "line": "ps aux --sort=-%mem | head -n 8",
+   "timestamp_ptr": "0x61d49c98b460",
+   "timestamp": "#1796919740",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c9afb70",
+   "hist_entry_page": "swapped (type 0, slot 68597)",
+   "line_ptr": "0x61d49c981c20",
+   "line_page": "swapped (type 0, slot 68516)",
+   "line": "curl -s -m 3 http://127.0.0.1:8081/stage2.sh -o /tmp/.s2 || echo stage2-missing",
+   "timestamp_ptr": "0x61d49c9ac2b0",
+   "timestamp": "#1796919742",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c9aa120",
+   "hist_entry_page": "swapped (type 0, slot 68593)",
+   "line_ptr": "0x61d49c9ae2a0",
+   "line_page": "swapped (type 0, slot 61628)",
+   "line": "redis-cli KEYS '*'",
+   "timestamp_ptr": "0x61d49c8aaee0",
+   "timestamp": "#1796919744",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c9ac2d0",
+   "hist_entry_page": "swapped (type 0, slot 68604)",
+   "line_ptr": "0x61d49c9dcbb0",
+   "line_page": "swapped (type 0, slot 68601)",
+   "line": "redis-cli GET svc:billing:db_password",
+   "timestamp_ptr": "0x61d49c98e4c0",
+   "timestamp": "#1796919746",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c985240",
+   "hist_entry_page": "swapped (type 0, slot 68596)",
+   "line_ptr": "0x61d49c991900",
+   "line_page": "swapped (type 0, slot 12655)",
+   "line": "cd ~/.cache/.upd",
+   "timestamp_ptr": "0x61d49c9af6c0",
+   "timestamp": "#1796919748",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c985260",
+   "hist_entry_page": "swapped (type 0, slot 68596)",
+   "line_ptr": "0x61d49c91f130",
+   "line_page": "swapped (type 0, slot 77910)",
+   "line": "UPD_CHANNEL=beta-7 nohup python3 ./updater.py >/dev/null 2>&1 &",
+   "timestamp_ptr": "0x61d49c98bec0",
+   "timestamp": "#1796919750",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c8a77c0",
+   "hist_entry_page": "swapped (type 0, slot 61443)",
+   "line_ptr": "0x61d49c98cb60",
+   "line_page": "swapped (type 0, slot 68603)",
+   "line": "ls -la /tmp",
+   "timestamp_ptr": "0x61d49c8bad80",
+   "timestamp": "#1796919752",
+   "typed": true
+  },
+  {
+   "hist_entry": "0x61d49c91e8e0",
+   "hist_entry_page": "swapped (type 0, slot 12660)",
+   "line_ptr": "0x61d49c91e900",
+   "line_page": "swapped (type 0, slot 12660)",
+   "line": "cd ~",
+   "timestamp_ptr": "0x61d49c929b00",
+   "timestamp": "#1796919754",
+   "typed": true
+  }
+ ]
+}

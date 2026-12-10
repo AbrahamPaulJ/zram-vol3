@@ -1,0 +1,23 @@
+{
+ "python": "3.12.3",
+ "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+ "seconds_per_decoder": 2.0,
+ "pages_per_second": {
+  "lzo-rle (pure Python), all kinds": 7641,
+  "lzo-rle (pure Python), text and heap pages": 3131,
+  "lzo (pure Python), all kinds": 7408,
+  "lz4 (pure Python), all kinds": 5390,
+  "lz4 (lz4 package)": 360677,
+  "zstd (zstandard package)": 78049,
+  "deflate (zlib)": 44201
+ },
+ "pages": {
+  "lzo-rle (pure Python), all kinds": 48,
+  "lzo-rle (pure Python), text and heap pages": 14,
+  "lzo (pure Python), all kinds": 48,
+  "lz4 (pure Python), all kinds": 48,
+  "lz4 (lz4 package)": 48,
+  "zstd (zstandard package)": 48,
+  "deflate (zlib)": 48
+ }
+}

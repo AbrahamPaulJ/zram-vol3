@@ -1,0 +1,328 @@
+{
+ "volatility": "2.28.2",
+ "python": "3.12.3",
+ "samples": {
+  "D-6.8.elf": {
+   "image": {
+    "file": "D-6.8.elf",
+    "bytes": 2164459643,
+    "sha256": "ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017"
+   },
+   "scenario": {
+    "pids": {
+     "bash": 1436,
+     "implant": 1462,
+     "redis": 700
+    },
+    "truth": {
+     "commands_typed": 14,
+     "implant_c2_url": 2003,
+     "implant_key": 2003,
+     "implant_rule_strings": 4006,
+     "implant_rule_strings_on_present_pages": 70,
+     "processes": {
+      "bash": {
+       "pid": 1436,
+       "present": 524,
+       "swapped": 427,
+       "none": 1315
+      },
+      "implant": {
+       "pid": 1462,
+       "present": 2419,
+       "swapped": 1305,
+       "none": 2577
+      },
+      "redis": {
+       "pid": 700,
+       "present": 2085,
+       "swapped": 329,
+       "none": 14564
+      }
+     }
+    },
+    "bash": {
+     "before": {
+      "rows": 0,
+      "typed_commands_found": 0,
+      "other_rows": []
+     },
+     "after": {
+      "rows": 15,
+      "typed_commands_found": 14,
+      "other_rows": [
+       "part))"
+      ]
+     }
+    },
+    "vmayarascan": {
+     "before": {
+      "hits": 70,
+      "per_string": {
+       "$c2": 35,
+       "$key": 35
+      }
+     },
+     "after": {
+      "hits": 4006,
+      "per_string": {
+       "$c2": 2003,
+       "$key": 2003
+      }
+     }
+    },
+    "proc_maps_dump": {
+     "before": {
+      "files": 59,
+      "pages": 6301,
+      "nonzero_pages": 2381
+     },
+     "after": {
+      "files": 59,
+      "pages": 6301,
+      "nonzero_pages": 3671
+     }
+    },
+    "coverage": {
+     "redis-server 700": {
+      "swapped": 329,
+      "recovered": 329,
+      "same_filled": 5,
+      "compressed": 321,
+      "huge": 3,
+      "in_swap_cache": 0
+     },
+     "bash 1436": {
+      "swapped": 427,
+      "recovered": 427,
+      "same_filled": 18,
+      "compressed": 409,
+      "huge": 0,
+      "in_swap_cache": 0
+     },
+     "python3 1462": {
+      "swapped": 1305,
+      "recovered": 1305,
+      "same_filled": 15,
+      "compressed": 1290,
+      "huge": 0,
+      "in_swap_cache": 0
+     }
+    },
+    "unchanged": {
+     "linux.psaux.PsAux": {
+      "rows": 3,
+      "identical": true
+     },
+     "linux.envars.Envars": {
+      "rows": 39,
+      "identical": true
+     }
+    }
+   },
+   "devices": [
+    {
+     "device": "zram0",
+     "algorithm": "lzo-rle",
+     "plugin": {
+      "same_pages": 378,
+      "huge_pages": 9,
+      "compr_data_size": 9931842,
+      "pool_pages": 2920,
+      "pool_bytes": 11960320
+     },
+     "mm_stat": {
+      "same_pages": 378,
+      "huge_pages": 9,
+      "compr_data_size": 9931842,
+      "pool_pages": 2920,
+      "pool_bytes": 11960320
+     },
+     "equal": true
+    }
+   ],
+   "runs": [
+    {
+     "name": "warm-up",
+     "layer": false,
+     "seconds": 25.8,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.pslist.PsList"
+    },
+    {
+     "name": "bash",
+     "layer": false,
+     "seconds": 14.2,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.bash.Bash --pid 1436"
+    },
+    {
+     "name": "bash",
+     "layer": true,
+     "seconds": 19.5,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.bash.Bash --pid 1436"
+    },
+    {
+     "name": "vmayarascan",
+     "layer": false,
+     "seconds": 20.2,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.vmayarascan.VmaYaraScan --pid 1462 --yara-file /home/abrah/judge-test/final/toy_implant.yar"
+    },
+    {
+     "name": "vmayarascan",
+     "layer": true,
+     "seconds": 21.8,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.vmayarascan.VmaYaraScan --pid 1462 --yara-file /home/abrah/judge-test/final/toy_implant.yar"
+    },
+    {
+     "name": "proc.Maps --dump",
+     "layer": false,
+     "seconds": 15.9,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf -o /tmp/tmpxbvpql3e/tmp7bdmr7vw --zram-disable linux.proc.Maps --pid 1462 --dump"
+    },
+    {
+     "name": "proc.Maps --dump",
+     "layer": true,
+     "seconds": 20.0,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf -o /tmp/tmpxbvpql3e/tmpkh07f47q linux.proc.Maps --pid 1462 --dump"
+    },
+    {
+     "name": "zram.Coverage",
+     "layer": true,
+     "seconds": 18.2,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.zram.Coverage --pid 1436 1462 700"
+    },
+    {
+     "name": "linux.psaux.PsAux",
+     "layer": false,
+     "seconds": 15.6,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.psaux.PsAux --pid 1436 1462 700"
+    },
+    {
+     "name": "linux.psaux.PsAux",
+     "layer": true,
+     "seconds": 19.6,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.psaux.PsAux --pid 1436 1462 700"
+    },
+    {
+     "name": "linux.envars.Envars",
+     "layer": false,
+     "seconds": 17.7,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.envars.Envars --pid 1436 1462 700"
+    },
+    {
+     "name": "linux.envars.Envars",
+     "layer": true,
+     "seconds": 16.7,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.envars.Envars --pid 1436 1462 700"
+    },
+    {
+     "name": "pslist",
+     "layer": false,
+     "seconds": 15.4,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf --zram-disable linux.pslist.PsList"
+    },
+    {
+     "name": "pslist",
+     "layer": true,
+     "seconds": 17.0,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.pslist.PsList"
+    },
+    {
+     "name": "devices",
+     "layer": true,
+     "seconds": 15.9,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/D-6.8.elf linux.zram.Devices"
+    }
+   ]
+  },
+  "A-6.8.elf": {
+   "image": {
+    "file": "A-6.8.elf",
+    "bytes": 2164459643,
+    "sha256": "884503350cc40b2cc9f7f5abf50dac88d03a3b73b9bf5239acf2692d5e97d875"
+   },
+   "devices": [
+    {
+     "device": "zram0",
+     "algorithm": "lzo-rle",
+     "plugin": {
+      "same_pages": 1043,
+      "huge_pages": 1033,
+      "compr_data_size": 5649357,
+      "pool_pages": 1707,
+      "pool_bytes": 6991872
+     },
+     "mm_stat": {
+      "same_pages": 1043,
+      "huge_pages": 1033,
+      "compr_data_size": 5649357,
+      "pool_pages": 1707,
+      "pool_bytes": 6991872
+     },
+     "equal": true
+    },
+    {
+     "device": "zram1",
+     "algorithm": "lz4",
+     "plugin": {
+      "same_pages": 1013,
+      "huge_pages": 1010,
+      "compr_data_size": 5598726,
+      "pool_pages": 1714,
+      "pool_bytes": 7020544
+     },
+     "mm_stat": {
+      "same_pages": 1013,
+      "huge_pages": 1010,
+      "compr_data_size": 5598726,
+      "pool_pages": 1714,
+      "pool_bytes": 7020544
+     },
+     "equal": true
+    },
+    {
+     "device": "zram2",
+     "algorithm": "zstd",
+     "plugin": {
+      "same_pages": 1025,
+      "huge_pages": 1022,
+      "compr_data_size": 5171749,
+      "pool_pages": 1632,
+      "pool_bytes": 6684672
+     },
+     "mm_stat": {
+      "same_pages": 1025,
+      "huge_pages": 1022,
+      "compr_data_size": 5171749,
+      "pool_pages": 1632,
+      "pool_bytes": 6684672
+     },
+     "equal": true
+    }
+   ],
+   "runs": [
+    {
+     "name": "devices",
+     "layer": true,
+     "seconds": 17.0,
+     "returncode": 0,
+     "command": "-q --cache-path CACHE -r json -p /home/abrah/judge-test/final/zram-vol3/plugins -s /home/abrah/volvm/symbols -f /home/abrah/volvm/samples/A-6.8.elf linux.zram.Devices"
+    }
+   ]
+  }
+ }
+}

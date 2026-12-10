@@ -1,0 +1,40 @@
+{
+ "python": "3.12.3",
+ "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+ "vector_pages": 62,
+ "vector_streams_per_source": {
+  "kernel-lzo": 62,
+  "kernel-lzo-rle": 62,
+  "liblzo-1": 62,
+  "liblzo-999": 62,
+  "lz4": 62,
+  "lz4hc": 62,
+  "zstd": 62,
+  "deflate": 62
+ },
+ "vector_streams_lzo": 248,
+ "vector_streams_total": 496,
+ "synthetic_eras": [
+  "5.15",
+  "6.1",
+  "6.12",
+  "6.12/46",
+  "6.14",
+  "6.18",
+  "6.8",
+  "6.8/46",
+  "7.x"
+ ],
+ "synthetic_era_count": 9,
+ "tests_passed": 688,
+ "tests_failed": 0,
+ "tests_seconds": 11.0,
+ "tests_per_file": {
+  "tests/test_codecs.py": 581,
+  "tests/test_layers.py": 27,
+  "tests/test_real_fixture.py": 14,
+  "tests/test_swap_pte.py": 9,
+  "tests/test_zram_eras.py": 57
+ },
+ "pytest_summary": "688 passed in 9.70s"
+}
