@@ -156,6 +156,9 @@ def main() -> None:
 
     fixture = []
     encodings = collections.Counter()
+    # Object index 0 is the same word under V1 and V2 ((pfn << 23 | 0) << 1 == pfn << 24), so only
+    # objects with index > 0 tell the encodings apart (every huge object has index 0).
+    encodings_discriminating = collections.Counter()
     in_swap_cache = collections.Counter()
     by_device = collections.defaultdict(collections.Counter)
     spanning = collections.Counter()
@@ -199,6 +202,8 @@ def main() -> None:
             if slot.state in ("compressed", "huge"):
                 stored = swap_layer.device.pool.read(slot.handle, slot.size)
                 encodings[stored.encoding] += 1
+                if stored.index > 0:
+                    encodings_discriminating[stored.encoding] += 1
                 if stored.next_pfn is not None:
                     spanning[kind] += 1
             if args.fixture and per_kind[kind] < 3:
@@ -228,6 +233,7 @@ def main() -> None:
     print(f"all pages: {verified}/{total} verified")
     print("zram slot state per kind:", dict(slot_states))
     print("zsmalloc obj encodings matched:", dict(encodings))
+    print("  of them with object index > 0:", dict(encodings_discriminating))
     print("objects spanning two pages, per kind:", dict(spanning))
     print("swapped pages found in the swap cache, per kind:", dict(in_swap_cache))
     for device_key in sorted(by_device):
@@ -271,6 +277,7 @@ def main() -> None:
                         f"{k[0]}/{k[1]}": v for k, v in slot_states.items()
                     },
                     "encodings": dict(encodings),
+                    "encodings_index_above_0": dict(encodings_discriminating),
                     "spanning": dict(spanning),
                     "in_swap_cache": dict(in_swap_cache),
                     "by_device": {k: dict(v) for k, v in by_device.items()},
