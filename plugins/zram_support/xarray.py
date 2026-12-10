@@ -49,6 +49,11 @@ def is_node(entry: int) -> bool:
     return is_internal(entry) and entry > INTERNAL_NODE_MIN
 
 
+def is_sibling(entry: int, chunk_size: int = 64) -> bool:
+    """``xa_is_sibling``: internal and below ``xa_mk_sibling(XA_CHUNK_SIZE - 1)``."""
+    return is_internal(entry) and entry < (((chunk_size - 1) << 2) | 2)
+
+
 def value_of(entry: int) -> int:
     """``xa_to_value``."""
     return entry >> 1
@@ -121,6 +126,44 @@ class XArrayWalker:
         shift = self._layer.read(node + self._shift_offset, 1)[0]
         slots = tuple(int.from_bytes(data[i : i + 8], "little") for i in range(0, len(data), 8))
         return shift, slots
+
+
+def load(
+    head: int,
+    index: int,
+    read_shift: Callable[[int], int],
+    read_slot: Callable[[int, int], int],
+    chunk_size: int = 64,
+) -> int:
+    """``xa_load``: the entry stored at ``index``, or 0; one slot read per level.
+
+    ``read_shift(node)`` gives a node's ``shift``, ``read_slot(node, i)`` its slot ``i`` (node
+    addresses without the internal tag). As in ``xas_descend``, a sibling slot is replaced by
+    the slot it names. Retry and zero entries, and anything inconsistent (a node pointer at
+    shift 0, a child not exactly one level down), read as empty: never as a slot number.
+    """
+    chunk_shift = chunk_size.bit_length() - 1
+    mask = chunk_size - 1
+    if not is_node(head):
+        return head if index == 0 and not is_internal(head) else 0
+    node = head - 2
+    shift = read_shift(node)
+    if (index >> shift) > mask:
+        return 0
+    for _ in range(MAX_DEPTH):
+        entry = read_slot(node, (index >> shift) & mask)
+        if is_sibling(entry, chunk_size):
+            entry = read_slot(node, entry >> 2)
+        if not is_node(entry):
+            return 0 if is_internal(entry) else entry
+        if shift == 0:
+            return 0
+        child = entry - 2
+        child_shift = read_shift(child)
+        if child_shift != shift - chunk_shift:
+            return 0
+        node, shift = child, child_shift
+    return 0
 
 
 def walk(

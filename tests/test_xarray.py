@@ -123,3 +123,51 @@ def test_swap_entry_round_trip():
         entry = xarray.make_swap_entry(swap_type, offset)
         assert xarray.is_value(entry) and not xarray.is_internal(entry)
         assert xarray.swap_entry(entry) == (swap_type, offset)
+
+
+def load(head, index, nodes):
+    """xarray.load over {address: (shift, {slot: entry})}; slots past the node may hold decoys."""
+
+    def read_shift(node):
+        return nodes[node][0]
+
+    def read_slot(node, slot):
+        return nodes[node][1].get(slot, 0)
+
+    return xarray.load(head, index, read_shift, read_slot, 64)
+
+
+def test_load_resolves_siblings_and_descends():
+    leaf = NODE + 0x1000
+    value = xarray.make_swap_entry(0, 9)
+    nodes = {NODE: (6, {1: leaf + 2}), leaf: (0, {4: FOLIO, 5: sibling(4), 6: sibling(4), 9: value})}
+    assert load(NODE + 2, 64 + 4, nodes) == FOLIO
+    assert load(NODE + 2, 64 + 6, nodes) == FOLIO  # sibling slot -> the slot it names
+    assert load(NODE + 2, 64 + 9, nodes) == value
+    assert load(NODE + 2, 64 + 10, nodes) == 0
+    assert load(NODE + 2, 3, nodes) == 0  # empty top slot
+    assert load(NODE + 2, 64 * 64, nodes) == 0  # beyond the tree
+    assert load(FOLIO, 0, {}) == FOLIO and load(FOLIO, 1, {}) == 0
+    assert load(xarray.RETRY_ENTRY, 0, {}) == 0
+
+
+def test_load_retry_and_zero_entries_are_empty_not_siblings():
+    """Retry (256 << 2 | 2) and zero (257 << 2 | 2) entries are internal but not siblings: read as
+    siblings they would name slot 256 / 257 of a 64-slot node, past its end (the decoys)."""
+    nodes = {
+        NODE: (
+            0,
+            {3: xarray.RETRY_ENTRY, 4: xarray.ZERO_ENTRY, 256: FOLIO, 257: FOLIO + 64},
+        )
+    }
+    assert load(NODE + 2, 3, nodes) == 0
+    assert load(NODE + 2, 4, nodes) == 0
+    assert not xarray.is_sibling(xarray.RETRY_ENTRY) and not xarray.is_sibling(xarray.ZERO_ENTRY)
+    assert xarray.is_sibling(sibling(0)) and xarray.is_sibling(sibling(62))
+
+
+def test_load_refuses_corrupt_trees():
+    child = NODE + 0x1000
+    # A node pointer in a shift-0 node, and a child not exactly one level down.
+    assert load(NODE + 2, 0, {NODE: (0, {0: child + 2}), child: (0, {0: FOLIO})}) == 0
+    assert load(NODE + 2, 0, {NODE: (6, {0: child + 2}), child: (6, {0: FOLIO})}) == 0
