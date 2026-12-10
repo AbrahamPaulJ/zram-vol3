@@ -39,6 +39,8 @@ STATE_EMPTY = "empty"
 READABLE_STATES = (STATE_COMPRESSED, STATE_SAME, STATE_HUGE)
 
 _ALGORITHM_NAME_MAX = 64
+# Decoded table entries kept per device. The image does not change, so this only bounds memory.
+_SLOT_CACHE_ENTRIES = 1 << 16
 
 
 class ZramError(Exception):
@@ -111,6 +113,10 @@ class ZramDevice:
         self._flags_in_attr = not entry_type.has_member("flags")
         self._element_member = "element" if entry_type.has_member("element") else "handle"
         self.algorithms = self._read_algorithms()
+        self._disksize: Optional[int] = None
+        self._table: Optional[int] = None
+        self._layout = self._entry_layout()
+        self._slots: Dict[int, Slot] = {}
 
     @classmethod
     def required_types(cls) -> Tuple[str, ...]:
@@ -120,7 +126,16 @@ class ZramDevice:
 
     @property
     def disksize(self) -> int:
-        return int(self.zram.disksize)
+        if self._disksize is None:
+            self._disksize = int(self.zram.disksize)
+        return self._disksize
+
+    @property
+    def table(self) -> int:
+        """Address of ``zram->table``."""
+        if self._table is None:
+            self._table = int(self.zram.table)
+        return self._table
 
     @property
     def num_slots(self) -> int:
@@ -162,17 +177,46 @@ class ZramDevice:
     # Slots
 
     def table_entry(self, index: int):
+        """``zram->table[index]`` as a Volatility object."""
         if not 0 <= index < self.num_slots:
             raise ZramError(f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY)
-        address = int(self.zram.table) + index * self._entry_size
+        address = self.table + index * self._entry_size
         return self._module.object(object_type="zram_table_entry", offset=address, absolute=True)
 
-    def slot(self, index: int) -> Slot:
+    def slot_from_objects(self, index: int) -> Slot:
+        """Decodes a slot through the object model (the reference :meth:`slot` is tested against)."""
         entry = self.table_entry(index)
         flags = int(entry.attr.flags) if self._flags_in_attr else int(entry.flags)
         return self._decode(
             index, flags, int(entry.handle), entry.member(attr=self._element_member)
         )
+
+    def slot(self, index: int) -> Slot:
+        """Decodes ``zram->table[index]`` from its raw bytes (member offsets from the ISF).
+
+        Building a Volatility object per table entry cost about 2 ms; plugins check the same
+        slots many times (``is_valid`` from the page walk, then the read), so decoded entries
+        are also kept.
+        """
+        slot = self._slots.get(index)
+        if slot is not None:
+            return slot
+        if not 0 <= index < self.num_slots:
+            raise ZramError(f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY)
+        layer = self._context.layers[self._module.layer_name]
+        raw = layer.read(self.table + index * self._entry_size, self._entry_size)
+        slot = self._decode_raw(index, raw, 0)
+        if len(self._slots) >= _SLOT_CACHE_ENTRIES:
+            self._slots.clear()
+        self._slots[index] = slot
+        return slot
+
+    def _decode_raw(self, index: int, raw: bytes, base: int) -> Slot:
+        (h_off, h_size), (e_off, e_size), (f_off, f_size) = self._layout
+        handle = int.from_bytes(raw[base + h_off : base + h_off + h_size], "little")
+        element = int.from_bytes(raw[base + e_off : base + e_off + e_size], "little")
+        flags = int.from_bytes(raw[base + f_off : base + f_off + f_size], "little")
+        return self._decode(index, flags, handle, element)
 
     def _decode(self, index: int, flags: int, handle: int, element_value) -> Slot:
         size = flags & self._size_mask
@@ -217,19 +261,13 @@ class ZramDevice:
 
     def iter_slots(self, chunk: int = 4096) -> Iterator[Slot]:
         """Every slot, decoded from the table read in bulk (offsets and sizes from the ISF)."""
-        (h_off, h_size), (e_off, e_size), (f_off, f_size) = self._entry_layout()
-        table = int(self.zram.table)
         layer = self._context.layers[self._module.layer_name]
         size = self._entry_size
         for start in range(0, self.num_slots, chunk):
             count = min(chunk, self.num_slots - start)
-            raw = layer.read(table + start * size, count * size, pad=True)
+            raw = layer.read(self.table + start * size, count * size, pad=True)
             for i in range(count):
-                base = i * size
-                handle = int.from_bytes(raw[base + h_off : base + h_off + h_size], "little")
-                element = int.from_bytes(raw[base + e_off : base + e_off + e_size], "little")
-                flags = int.from_bytes(raw[base + f_off : base + f_off + f_size], "little")
-                yield self._decode(start + i, flags, handle, element)
+                yield self._decode_raw(start + i, raw, i * size)
 
     def read_slot(self, index: int) -> SlotPage:
         """Produces the 4 KiB page stored in a slot, or raises :class:`ZramError`."""

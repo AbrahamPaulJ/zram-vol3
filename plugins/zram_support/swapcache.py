@@ -24,7 +24,7 @@ and an entry with bit 0 set is a value (for the swap cache: a shadow entry, not 
 """
 
 import logging
-from typing import Optional
+from typing import Dict, Optional, Tuple
 
 from volatility3.framework import exceptions, interfaces
 
@@ -60,53 +60,83 @@ class SwapCache:
             module.has_symbol("swapper_spaces")
             and module.has_type("address_space")
             and module.get_type("address_space").has_member("i_pages")
+            and module.has_type("xarray")
             and module.has_type("xa_node")
         )
         if not self.available:
             vollog.debug("No swapper_spaces / XArray types: swap cache not checked")
             return
         self._spaces = module.get_absolute_symbol_address("swapper_spaces")
-        self._space_size = module.get_type("address_space").size
+        space_type = module.get_type("address_space")
+        self._space_size = space_type.size
         self._page_size = module.get_type("page").size
-        slots = module.get_type("xa_node").child_template("slots").count
+        node_type = module.get_type("xa_node")
+        slots = node_type.child_template("slots").count
         self._chunk_shift = slots.bit_length() - 1
         self._chunk_mask = slots - 1
+        # Member offsets for raw reads (one Volatility object per XArray step was the cost).
+        self._layer = module.context.layers[module.layer_name]
+        self._xa_head_offset = space_type.relative_child_offset("i_pages") + module.get_type(
+            "xarray"
+        ).relative_child_offset("xa_head")
+        self._nrpages_offset = (
+            space_type.relative_child_offset("nrpages")
+            if space_type.has_member("nrpages")
+            else None
+        )
+        self._shift_offset = node_type.relative_child_offset("shift")
+        self._slots_offset = node_type.relative_child_offset("slots")
+        # (swap type, address space index) -> XArray head, or 0 when that space caches nothing.
+        self._heads: Dict[Tuple[int, int], int] = {}
 
     def _pointer(self, address: int) -> int:
-        return int(self._module.object(object_type="pointer", offset=address, absolute=True))
+        return int.from_bytes(self._layer.read(address, 8), "little") & self._layer.address_mask
 
-    def xa_load(self, xarray, index: int) -> Optional[int]:
+    def _byte(self, address: int) -> int:
+        return self._layer.read(address, 1)[0]
+
+    def _xa_load_head(self, head: int, index: int) -> int:
         """The entry stored at ``index`` (0 when empty), following include/linux/xarray.h."""
-        entry = int(xarray.xa_head)
-        if not _is_node(entry):
-            return entry if index == 0 else 0
-        node = self._module.object(object_type="xa_node", offset=entry - 2, absolute=True)
-        if (index >> int(node.shift)) > self._chunk_mask:
+        if not _is_node(head):
+            return head if index == 0 else 0
+        node = head - 2
+        if (index >> self._byte(node + self._shift_offset)) > self._chunk_mask:
             return 0
         while True:
-            shift = int(node.shift)
-            offset = (index >> shift) & self._chunk_mask
-            entry = int(node.slots[offset])
+            shift = self._byte(node + self._shift_offset)
+            slots = node + self._slots_offset
+            entry = self._pointer(slots + ((index >> shift) & self._chunk_mask) * 8)
             if _is_internal(entry) and not _is_node(entry):
-                # Sibling entry: the real entry lives in the slot it names.
-                entry = int(node.slots[entry >> 2])
+                entry = self._pointer(slots + (entry >> 2) * 8)
             if shift == 0 or not _is_node(entry):
                 return entry
-            node = self._module.object(object_type="xa_node", offset=entry - 2, absolute=True)
+            node = entry - 2
+
+    def _head(self, swap_type: int, space_index: int) -> int:
+        """``xa_head`` of the address space for (type, offset >> 14); 0 when it holds no page."""
+        key = (swap_type, space_index)
+        if key not in self._heads:
+            head = 0
+            spaces = self._pointer(self._spaces + swap_type * 8)
+            if spaces:
+                space = spaces + space_index * self._space_size
+                nrpages = (
+                    self._pointer(space + self._nrpages_offset)
+                    if self._nrpages_offset is not None
+                    else 1
+                )
+                if nrpages:
+                    head = self._pointer(space + self._xa_head_offset)
+            self._heads[key] = head
+        return self._heads[key]
 
     def lookup(self, swap_type: int, offset: int) -> Optional[int]:
         """PFN of the swap cache page holding (type, offset), or None."""
         if not self.available:
             return None
         try:
-            spaces = self._pointer(self._spaces + swap_type * 8)
-            if not spaces:
-                return None
-            space_address = spaces + (offset >> SWAP_ADDRESS_SPACE_SHIFT) * self._space_size
-            space = self._module.object(
-                object_type="address_space", offset=space_address, absolute=True
-            )
-            entry = self.xa_load(space.i_pages, offset)
+            head = self._head(swap_type, offset >> SWAP_ADDRESS_SPACE_SHIFT)
+            entry = self._xa_load_head(head, offset) if head else 0
         except exceptions.InvalidAddressException:
             return None
         if not entry or entry & 1 or _is_internal(entry):

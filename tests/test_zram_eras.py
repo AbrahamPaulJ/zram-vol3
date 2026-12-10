@@ -212,11 +212,13 @@ def test_pool_rejects_bad_page_address():
 
 
 @pytest.mark.parametrize("era_name", list(synthetic.ERAS))
-def test_bulk_slot_iteration_matches_object_model(era_name):
+def test_raw_and_bulk_slots_match_object_model(era_name):
     device, _, z = build_era(era_name)
     bulk = list(device.iter_slots(chunk=5))
     assert len(bulk) == z.num_slots
-    assert bulk == [device.slot(i) for i in range(z.num_slots)]
+    reference = [device.slot_from_objects(i) for i in range(z.num_slots)]
+    assert bulk == reference
+    assert [device.slot(i) for i in range(z.num_slots)] == reference
 
 
 def test_encodings_fit_in_64_bits():
@@ -225,3 +227,22 @@ def test_encodings_fit_in_64_bits():
         assert pfn_bits + encoding.class_bits + encoding.index_bits + encoding.tag_bits == 64
         top = encoding.encode((1 << pfn_bits) - 1, (1 << encoding.index_bits) - 1, 511)
         assert top < 1 << 64
+
+
+@pytest.mark.parametrize("era_name", list(synthetic.ERAS))
+def test_raw_page_and_zspage_reads_match_object_model(era_name):
+    device, _, _ = build_era(era_name)
+    pool: ZsPool = device.pool
+    for index in (1, 2, 4):
+        zs_object = device.read_slot(index).zs_object
+        page = pool.page_struct(zs_object.pfn)
+        private, next_word = pool.page_words(zs_object.pfn)
+        assert private == int(page.private)
+        assert next_word == int(page.member(attr=pool._next_field))
+        zspage = device._module.object(object_type="zspage", offset=private, absolute=True)
+        magic, class_index, huge = pool.zspage_info(private)
+        assert (magic, class_index) == (int(zspage.magic), int(zspage.member(attr="class")))
+        if zspage.has_member("huge"):
+            assert huge == bool(zspage.huge)
+        else:
+            assert huge is None

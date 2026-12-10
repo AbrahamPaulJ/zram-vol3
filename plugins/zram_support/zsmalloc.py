@@ -23,9 +23,9 @@ hard-coded.
 
 import dataclasses
 import logging
-from typing import List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from volatility3.framework import exceptions, interfaces
+from volatility3.framework import exceptions, interfaces, objects
 
 from . import kernel
 
@@ -96,6 +96,12 @@ class ZsPool:
             raise ZsmallocError("struct page has none of index / __folio_index / freelist")
         self._zspage_has_huge = module.get_type("zspage").has_member("huge")
         self._class_cache = {}
+        # The image does not change, so what one object needs from its struct page and zspage
+        # serves every other object there (object-model attribute reads were the main cost).
+        self._page_cache: Dict[int, Tuple[int, int]] = {}
+        self._page_fields: Optional[List[Tuple[int, int, int]]] = None
+        self._zspage_fields: Optional[List[Tuple[int, int, int, int]]] = None
+        self._zspage_cache: Dict[int, Tuple[int, int, Optional[bool]]] = {}
 
     @property
     def encodings(self) -> List[kernel.ObjEncoding]:
@@ -107,6 +113,72 @@ class ZsPool:
         return self._module.object(
             object_type="page", offset=self._vmemmap + pfn * self._page_size, absolute=True
         )
+
+    def page_words(self, pfn: int) -> Tuple[int, int]:
+        """(``private``, next-page word) of the ``struct page`` of ``pfn``.
+
+        ``private`` is the ``struct zspage *``; the next-page word is ``index`` /
+        ``__folio_index`` / ``freelist`` (the next page of the zspage, or the huge object's tag).
+        """
+        words = self._page_cache.get(pfn)
+        if words is None:
+            if self._page_fields is None:
+                self._page_fields = self._page_layout(pfn)
+            layer = self._context.layers[self._module.layer_name]
+            raw = layer.read(self._vmemmap + pfn * self._page_size, self._page_size)
+            words = tuple(
+                int.from_bytes(raw[offset : offset + size], "little") & mask
+                for offset, size, mask in self._page_fields
+            )
+            self._page_cache[pfn] = words
+        return words
+
+    def _page_layout(self, pfn: int) -> List[Tuple[int, int, int]]:
+        """(offset, size, mask) of ``private`` and the next-page word inside ``struct page``.
+
+        Taken from the object model once (anonymous unions are flattened there), with the
+        same pointer masking it applies, then used for raw reads of every other page.
+        """
+        page = self.page_struct(pfn)
+        layer = self._context.layers[self._module.layer_name]
+        fields = []
+        for name in ("private", self._next_field):
+            member = page.member(attr=name)
+            mask = layer.address_mask if isinstance(member, objects.Pointer) else -1
+            fields.append((member.vol.offset - page.vol.offset, member.vol.size, mask))
+        return fields
+
+    def zspage_info(self, zspage_address: int) -> Tuple[int, int, Optional[bool]]:
+        """(magic, class index, huge bit or None when the kernel has no huge bit) of a zspage."""
+        info = self._zspage_cache.get(zspage_address)
+        if info is None:
+            if self._zspage_fields is None:
+                self._zspage_fields = self._zspage_layout(zspage_address)
+            layer = self._context.layers[self._module.layer_name]
+            values = []
+            for offset, size, start_bit, end_bit in self._zspage_fields:
+                word = int.from_bytes(layer.read(zspage_address + offset, size), "little")
+                values.append((word & ((1 << end_bit) - 1)) >> start_bit)
+            huge = bool(values[2]) if self._zspage_has_huge else None
+            info = (values[0], values[1], huge)
+            self._zspage_cache[zspage_address] = info
+        return info
+
+    def _zspage_layout(self, zspage_address: int) -> List[Tuple[int, int, int, int]]:
+        """(byte offset, word size, start bit, end bit) of ``magic``, ``class`` and ``huge``.
+
+        The bitfield positions come from the object model (the ISF) once; every zspage is then
+        decoded from its raw word the way ``BitField`` does.
+        """
+        zspage = self._module.object(object_type="zspage", offset=zspage_address, absolute=True)
+        names = ["magic", "class"] + (["huge"] if self._zspage_has_huge else [])
+        fields = []
+        for name in names:
+            member = zspage.member(attr=name)
+            start = member.vol.get("start_bit", 0)
+            end = member.vol.get("end_bit", member.vol.size * 8)
+            fields.append((member.vol.offset - zspage.vol.offset, member.vol.size, start, end))
+        return fields
 
     def pfn_of_page(self, page_address: int) -> int:
         delta = page_address - self._vmemmap
@@ -141,10 +213,9 @@ class ZsPool:
     # Object reading
 
     def handle_value(self, handle: int) -> int:
+        layer = self._context.layers[self._module.layer_name]
         try:
-            return int(
-                self._module.object(object_type="long unsigned int", offset=handle, absolute=True)
-            )
+            return int.from_bytes(layer.read(handle, 8), "little")
         except exceptions.InvalidAddressException as excp:
             raise ZsmallocError(f"handle 0x{handle:x} not readable") from excp
 
@@ -171,28 +242,26 @@ class ZsPool:
 
     def _locate(self, encoding: kernel.ObjEncoding, handle: int, obj: int, length: int) -> ZsObject:
         pfn, index, obj_class = encoding.decode(obj)
-        page = self.page_struct(pfn)
-        zspage_address = int(page.private)
+        zspage_address, next_word = self.page_words(pfn)
         if not zspage_address:
             raise ZsmallocError(f"page {pfn:#x} has no zspage")
-        zspage = self._module.object(object_type="zspage", offset=zspage_address, absolute=True)
-        if int(zspage.magic) != kernel.ZSPAGE_MAGIC:
-            raise ZsmallocError(f"zspage 0x{zspage_address:x} magic {int(zspage.magic):#x}")
-        class_index = int(zspage.member(attr="class"))
+        magic, class_index, huge_bit = self.zspage_info(zspage_address)
+        if magic != kernel.ZSPAGE_MAGIC:
+            raise ZsmallocError(f"zspage 0x{zspage_address:x} magic {magic:#x}")
         if obj_class is not None and obj_class != class_index:
             raise ZsmallocError(f"obj class {obj_class} != zspage class {class_index}")
         size, objs_per_zspage, pages_per_zspage = self.size_class(class_index)
         if index >= objs_per_zspage:
             raise ZsmallocError(f"index {index} >= {objs_per_zspage} objects per zspage")
-        if self._zspage_has_huge:
-            huge = bool(zspage.huge)
+        if huge_bit is not None:
+            huge = huge_bit
         else:
             huge = objs_per_zspage == 1 and pages_per_zspage == 1
         offset = (size * index) % kernel.PAGE_SIZE
         tag = handle | kernel.OBJ_ALLOCATED_TAG
 
         if huge:
-            stored = int(page.member(attr=self._next_field))
+            stored = next_word
             if stored != tag:
                 raise ZsmallocError(f"huge page tag 0x{stored:x} != 0x{tag:x}")
             if length > kernel.PAGE_SIZE:
@@ -209,7 +278,7 @@ class ZsPool:
         raw = self._read_physical(pfn, offset, first)
         next_pfn = None
         if first < needed:
-            next_page = int(page.member(attr=self._next_field))
+            next_page = next_word
             if not next_page:
                 raise ZsmallocError(f"object spans past page {pfn:#x}, which has no next page")
             next_pfn = self.pfn_of_page(next_page)
