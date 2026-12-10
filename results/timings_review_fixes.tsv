@@ -1,0 +1,27 @@
+plugin	variant	seconds	returncode
+D_bash	stock	15.3	0
+D_bash	old	16.0	0
+D_bash	new	15.7	0
+D_vmayarascan	stock	12.6	0
+D_vmayarascan	old	15.6	0
+D_vmayarascan	new	15.2	0
+D_pslist	stock	12.2	0
+D_pslist	old	13.3	0
+D_pslist	new	13.7	0
+A_zram_coverage	old	15.5	0
+A_zram_coverage	new	15.3	0
+D_bash	stock	12.3	0
+D_bash	old	15.8	0
+D_bash	new	15.7	0
+D_vmayarascan	stock	13.1	0
+D_vmayarascan	old	16.1	0
+D_vmayarascan	new	16.5	0
+D_pslist	stock	13.6	0
+D_pslist	old	15.8	0
+D_pslist	new	13.7	0
+A_zram_coverage	old	14.4	0
+A_zram_coverage	new	13.8	0
+# D_bash: old and new output identical
+# D_vmayarascan: old and new output identical
+# D_pslist: old and new output identical
+# A_zram_coverage: old and new output identical

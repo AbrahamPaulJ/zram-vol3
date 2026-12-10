@@ -13,9 +13,9 @@
  "examples_only_vmayarascan": [],
  "examples_only_yarascan": [],
  "seconds": {
-  "zram.YaraScan": 42.5,
-  "VmaYaraScan": 39.9,
-  "zram.Pages": 40.4
+  "zram.YaraScan": 46.1,
+  "VmaYaraScan": 39.4,
+  "zram.Pages": 32.7
  },
  "swapped_pages": 8309
 }

@@ -79,7 +79,8 @@ zram. `tools/check_shmem.py` hashes every page of each file `--dump` wrote
   file is half resident as one 2 MiB folio, half in zram.
 - The memfds are found with their holder PID; the closed `/dev/shm` and tmpfs files, held by no
   process, through the shmem superblocks and `shmem_swaplist`.
-- `ShmemFiles` takes 22.1 / 34.8 / 40.5 s per image (6.1 / 6.8 / 7.0, whole `vol` run).
+- `ShmemFiles --dump` takes 19.6 / 40.8 / 37.9 s per image (6.1 / 6.8 / 7.0, whole `vol` run, warm
+  symbol cache).
 
 ```
 vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemFiles --swapped
@@ -204,15 +205,17 @@ summed in `results/real_images.json`):
 
 | Sample | Kernel | Swapped pages, hash = fill time | lzo-rle / lz4 / zstd | zsmalloc objects (encoding) | Read rate |
 |---|---|---|---|---|---|
-| A | 6.8 (Ubuntu 24.04) | **12,260 / 12,260** | 4,137 / 4,049 / 4,074, all verified | 9,195 (V1), 129 span two pages | 2,130 pages/s |
-| B | 7.0 (Ubuntu 24.04 HWE) | **12,285 / 12,285** | 4,187 / 4,155 / 3,943, all verified | 9,214 (V2, `zpdesc`), 164 span | 2,764 pages/s |
-| C | 6.1 (Debian 12) | **12,800 / 12,800** | 4,096 / 4,608 / 4,096, all verified | 9,600 (V1, zsmalloc as a module), 94 span | 2,438 pages/s |
+| A | 6.8 (Ubuntu 24.04) | **12,260 / 12,260** | 4,137 / 4,049 / 4,074, all verified | 9,195 (V1), 129 span two pages | 2,560 pages/s |
+| B | 7.0 (Ubuntu 24.04 HWE) | **12,285 / 12,285** | 4,187 / 4,155 / 3,943, all verified | 9,214 (V2, `zpdesc`), 164 span | 1,971 pages/s |
+| C | 6.1 (Debian 12) | **12,800 / 12,800** | 4,096 / 4,608 / 4,096, all verified | 9,600 (V1, zsmalloc as a module), 94 span | 4,393 pages/s |
 | **Total** | three kernels | **37,345 / 37,345** | | 28,009 objects, 387 span | |
 
 - All 49,152 marker pages (resident and swapped) match their fill-time hash; 0 failures.
 - The swap entry decoded from each PTE equals the guest's pagemap for every swapped page.
 - The encoding column is not a count of independent confirmations: an object with index 0 (every
-  huge object, and the first of each zspage) decodes the same under V1 and V2.
+  huge object, and the first of each zspage) decodes the same under V1 and V2. The objects with a
+  nonzero index, which only one encoding decodes, number 6,042 / 6,078 / 6,268 on A / B / C
+  (`encodings_index_above_0`).
 - The swap cache was checked for every swapped page: 0 hits (the marker was idle). On 7.0 the swap
   cache is the per-cluster swap table, read as such.
 - `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C and D (pages stored,
@@ -389,16 +392,18 @@ and writes `results/samples_release.tsv`; `tools/render_paper.py` renders `docs/
 
 ## Tests
 
-`python -m pytest` (no image needed): 770 tests, all passing in 16.2 s (`results/repo_facts.json`,
+`python -m pytest` (no image needed): 784 tests, all passing in 10.8 s (`results/repo_facts.json`,
 fields `tests_passed` and `tests_seconds`; WSL 2, Python 3.12.3, Volatility 3 2.28.2). They cover the codecs (vectors from real
 compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
 encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the
-automagic, `--save-config` reload and the swap cache (XArray, large folios) on a synthetic kernel
+automagic, `--save-config` reload and the swap cache (XArray, large folios, retry and zero
+entries, a folio not yet `PG_uptodate`, the 7.1 PFN table) on a synthetic kernel
 with real page tables, and raw slot and page bytes taken from real 6.8, 7.0 and 6.1 images. For
 the shmem and owner code: the XArray walker (value and folio entries, sibling orders, three
-levels, corrupt nodes; 9 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
+levels, corrupt nodes, and the point lookup; 12 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
 files in the three `shmem_inode_info` layouts and every page source (29), and both `swap_cgroup`
-layouts, the cgroup id maps and the process owner index (7).
+layouts, the cgroup id maps, the process owner index and the plugins' requirement on
+`ZramUtilities` (8).
 `ruff check` and `ruff format --check` are clean under upstream volatility3's settings (line
 length 88, its lint set plus import order, bugbear and no prints).
 

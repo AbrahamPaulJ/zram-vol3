@@ -1,0 +1,41 @@
+{
+ "old_commit": "7a6d08f",
+ "new_commit_check_truth": "eeec94d",
+ "new_commit_shmemfiles": "364761f",
+ "check_truth_A_swapped_pages_per_second": {
+  "old run 1 (cold)": 2607,
+  "new run 1": 3800,
+  "old run 2": 3406,
+  "new run 2": 3673
+ },
+ "shmemfiles_seconds": {
+  "6.1": {
+   "old": [
+    18.5,
+    16.8,
+    18.0
+   ],
+   "new": [
+    22.8,
+    20.4,
+    16.3
+   ]
+  },
+  "6.8": {
+   "old": [
+    28.2
+   ],
+   "new": [
+    29.9
+   ]
+  },
+  "7.0": {
+   "old": [
+    28.1
+   ],
+   "new": [
+    31.4
+   ]
+  }
+ }
+}

@@ -875,10 +875,11 @@ taken once from the ISF, with caches, and decoded pages are kept in an LRU. Meas
 | deflate, `zlib` | 44,201 |
 
 End to end, through the process layer that Volatility builds and including the page-table walk,
-`tools/check_truth.py` reads swapped pages cold at 2,130 pages per second on sample A, 2,764 on B
-and 2,438 on C. These figures are indicative only: the B and C runs shared the WSL virtual machine
-with other Volatility jobs, and other runs of the same code under that load measured 1,833 on A,
-2,178 to 2,569 on B and 1,562 to 2,975 on C. For comparison, Richard and Case measured
+`tools/check_truth.py` reads swapped pages cold at 2,560 pages per second on sample A, 1,971 on B
+and 4,393 on C in the latest run (`results/check_truth_*.json`). These figures are indicative
+only: they depend on what the host has cached, and the same reader measured between 2,130 and
+3,800 pages per second on A in other runs (`results/check_truth_A.json`,
+`results/perf_review_fixes.json`). For comparison, Richard and Case measured
 390 pure-Python WKdm operations (one compression plus one decompression of a 4 KiB page) per second
 in 2014 [RC14]; the figures are not directly comparable.
 
@@ -992,7 +993,9 @@ The encoding column does not count independent confirmations: an object with ind
 the same PFN and index under V1 and V2 (`((pfn << 23) | 0) << 1` equals `(pfn << 24) | 0`), so it
 verifies under whichever is tried first. Every huge object has index 0 (one object per zspage),
 and so does the first object of every other zspage; only objects with a nonzero index tell V1 and
-V2 apart, and the result files do not record how many there were.
+V2 apart. `tools/check_truth.py` records those (`encodings_index_above_0`): 6,042 of the 9,195
+objects on A, 6,078 of 9,214 on B and 6,268 of 9,600 on C, every one verified under the encoding
+the table names.
 
 Each page kind maps to the slot state it was designed to produce on all three kernels: text and
 half-zero pages are compressed, random pages are stored huge, and the repeated-pattern pages are
@@ -1129,7 +1132,7 @@ them, 19.6 and 19.4 s, and 20.3 and 19.7 s, with identical output. Runs with Vol
 
 ### 6.7 Tests without images
 
-The unit suite has 770 tests, which pass in 16.2 s (`results/repo_facts.json`, fields
+The unit suite has 784 tests, which pass in 10.8 s (`results/repo_facts.json`, fields
 `tests_passed` and `tests_seconds`, written by `tools/repo_facts.py`; WSL 2, Python 3.12.3,
 Volatility 3 2.28.2); `ruff check` and `ruff format --check` are clean. The unit tests run
 without a memory image: swap
@@ -1144,14 +1147,18 @@ and the V3 encoding are covered only by these synthetic tests, and the supported
 so. The shmem and owner code of sections 4.9 and 4.10 has tests of its own: the XArray walker
 on hand-built nodes (single entries at the head, value and folio entries, retry and zero entries,
 sibling orders 1, 2 and 4 in a leaf, an order-9 entry in a shift-6 node, three levels, and corrupt
-trees: a node pointer at shift 0, a child at the wrong shift, an unreadable node; 9 tests); a
+trees: a node pointer at shift 0, a child at the wrong shift, an unreadable node) and the point
+lookup used for the swap cache (siblings resolved, retry and zero entries empty, corrupt trees;
+12 tests in all); the swap cache itself (retry and zero entries in a real XArray, a folio whose
+`PG_uptodate` is clear on all three schemes, an ISF without `enum pageflags`, the 7.1 PFN entry
+decode and a 7.1 table with a large folio, a shadow and the header slot); a
 synthetic kernel with three shmem superblocks and an ext4 one, in the 6.1, 6.8 and 7.0 layouts,
 holding tmpfs, memfd, SysV, shared anonymous and swap-list-only files, two files with inode number
 2 on different mounts, and every page source (resident, zram compressed, same-filled and huge,
 written back, empty slot, disk swap, non-swap type, swap cache, hole; 29 tests); and both
 `swap_cgroup` layouts, `idr_base` 0 and 1, an IDR slot whose `mem_cgroup.id` disagrees (rejected),
-`mem_cgroup_ids`, two tasks sharing an `mm`, a copy-on-write slot with two owners, and the owner
-fallbacks (7 tests).
+`mem_cgroup_ids`, two tasks sharing an `mm`, a copy-on-write slot with two owners, the owner
+fallbacks and every plugin's `VersionRequirement` on `ZramUtilities` (8 tests).
 
 ### 6.8 Results: shmem, tmpfs and memfd files from zram
 
@@ -1209,8 +1216,8 @@ kernels memfd and tmpfs files follow the top-level `shmem_enabled` and the mount
 Ubuntu's defaults (`shmem_enabled` never, no `huge=` on `/dev/shm`) mean large shmem swap entries
 are a non-default case on Ubuntu, but one any administrator can switch on.
 
-`ShmemFiles` took 22.1 / 34.8 / 40.5 s and `ShmemPages` 19.5 / 29.9 / 30.1 s for the whole `vol` run
-(6.1 / 6.8 / 7.0, warm symbol cache).
+`ShmemFiles --dump` took 19.6 / 40.8 / 37.9 s and `ShmemPages` 18.2 / 28.3 / 33.9 s for the whole
+`vol` run (6.1 / 6.8 / 7.0, warm symbol cache).
 
 ### 6.9 Results: slot owners and YARA over slots
 
@@ -1703,10 +1710,10 @@ All paths are in the repository; `results/` files are written by the scripts in 
   `tests/test_kernels_bc.py`.
 - 6.5: `results/before_after.json`, `before_after_develop.json`, `bash_rows_D.json`,
   `side_effects.json`.
-- 5.4 and 6.6: `results/bench_codecs.json`, `timings.tsv`, `check_truth_*.json` (the 1,833 pages/s
-  run on A is `check_truth_A-6.8.json`); the B and C ranges measured under load come from earlier
-  runs whose outputs are not kept in `results/`, which is why section 5.4 calls them indicative.
-  Ratios are means of the two runs.
+- 5.4 and 6.6: `results/bench_codecs.json`, `timings.tsv`, `check_truth_*.json` (the latest run;
+  `check_truth_A.json` is an earlier run on A), `perf_review_fixes.json` and
+  `timings_review_fixes.tsv` (the code before and after the review fixes, interleaved on one
+  machine). Ratios are means of the two runs.
 - 5.3 vectors, 6.7 tests and eras: `results/repo_facts.json`.
 - Abstract, 4.9, 6.8 and conclusion (shmem files): `results/check_shmem_U3-probe-6.1.json`,
   `check_shmem_U3-probe-6.8.json`, `check_shmem_U3-probe-7.0.json` (`tools/check_shmem.py`), with

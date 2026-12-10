@@ -165,9 +165,9 @@
    }
   }
  },
- "shmemfiles_seconds": 34.8,
+ "shmemfiles_seconds": 40.8,
  "shmemfiles_rows": 427,
- "shmempages_seconds": 29.9,
+ "shmempages_seconds": 28.3,
  "totals": {
   "pages": 3107,
   "dump_match": 3107,
@@ -176,7 +176,7 @@
   "state_match": 3107
  },
  "stock_pagecache": {
-  "files_seconds": 75.1,
+  "files_seconds": 71.2,
   "memfd": {
    "listed_by_Files": false,
    "pages_hash_match_by_path": 0,

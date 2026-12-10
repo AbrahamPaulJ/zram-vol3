@@ -1,6 +1,6 @@
 {
  "image": "U3-probe-7.0.elf",
- "slots_seconds": 51.9,
+ "slots_seconds": 41.4,
  "used_slots": 5400,
  "owner_rows": 5400,
  "slots_by_first_owner_kind": {

@@ -17,8 +17,8 @@
     "stock_pages_by_path": 0,
     "stock_pages_given_inode": 549,
     "stock_swapped_recovered": 0,
-    "shmemfiles_seconds": 22.1,
-    "shmempages_seconds": 19.5
+    "shmemfiles_seconds": 19.6,
+    "shmempages_seconds": 18.2
    },
    "6.8": {
     "objects": 6,
@@ -35,8 +35,8 @@
     "stock_pages_by_path": 0,
     "stock_pages_given_inode": 547,
     "stock_swapped_recovered": 0,
-    "shmemfiles_seconds": 34.8,
-    "shmempages_seconds": 29.9
+    "shmemfiles_seconds": 40.8,
+    "shmempages_seconds": 28.3
    },
    "7.0": {
     "objects": 7,
@@ -53,8 +53,8 @@
     "stock_pages_by_path": 0,
     "stock_pages_given_inode": 0,
     "stock_swapped_recovered": 0,
-    "shmemfiles_seconds": 40.5,
-    "shmempages_seconds": 30.1
+    "shmemfiles_seconds": 37.9,
+    "shmempages_seconds": 33.9
    }
   },
   "totals": {
@@ -83,7 +83,7 @@
     "used_slots": 14851,
     "unattributed_slots": 0,
     "slots_with_several_owners": 0,
-    "slots_seconds": 54.5
+    "slots_seconds": 50.5
    },
    "B": {
     "truth_swapped": 12285,
@@ -93,7 +93,7 @@
     "used_slots": 14866,
     "unattributed_slots": 0,
     "slots_with_several_owners": 0,
-    "slots_seconds": 61.5
+    "slots_seconds": 51.6
    },
    "C": {
     "truth_swapped": 12800,
@@ -103,7 +103,7 @@
     "used_slots": 15283,
     "unattributed_slots": 0,
     "slots_with_several_owners": 0,
-    "slots_seconds": 38.6
+    "slots_seconds": 30.7
    },
    "U3 probe 6.1": {
     "truth_swapped": 2048,
@@ -113,7 +113,7 @@
     "used_slots": 5540,
     "unattributed_slots": 1,
     "slots_with_several_owners": 0,
-    "slots_seconds": 27.7
+    "slots_seconds": 26.9
    },
    "U3 probe 6.8": {
     "truth_swapped": 2560,
@@ -123,7 +123,7 @@
     "used_slots": 3073,
     "unattributed_slots": 0,
     "slots_with_several_owners": 0,
-    "slots_seconds": 50.0
+    "slots_seconds": 40.1
    },
    "U3 probe 7.0": {
     "truth_swapped": 3363,
@@ -133,7 +133,7 @@
     "used_slots": 5400,
     "unattributed_slots": 0,
     "slots_with_several_owners": 0,
-    "slots_seconds": 51.9
+    "slots_seconds": 41.4
    }
   },
   "totals": {

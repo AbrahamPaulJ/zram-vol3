@@ -8,8 +8,8 @@
  "zsmalloc_objects": 9600,
  "spanning_objects": 94,
  "swap_cache_hits": 0,
- "setup_seconds": 12.9,
- "swapped_read_seconds": 5.3,
+ "setup_seconds": 8.7,
+ "swapped_read_seconds": 2.9,
  "kernel_layer_class": "ZramIntel32e",
  "process_layer_class": "ZramIntel32e",
  "results": {
@@ -55,6 +55,9 @@
  "encodings": {
   "V1": 9600
  },
+ "encodings_index_above_0": {
+  "V1": 6268
+ },
  "spanning": {
   "text": 48,
   "halfz": 46
@@ -75,5 +78,5 @@
   }
  },
  "failures": [],
- "swapped_pages_per_second": 2438
+ "swapped_pages_per_second": 4393
 }
