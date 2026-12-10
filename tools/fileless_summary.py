@@ -3,13 +3,15 @@
 #
 """Condenses the fileless-staging analysis of a sample into a small result file.
 
-Input: ``analysis.json`` written by the VM pipeline's ``19_fileless_analyse.py`` for one sample
-(stock Volatility 3 and the zram plugins run on the same image, compared with the fill-time
-SHA-256 of every staged file and page), plus the guest's ``kernel.txt`` and
+Input: ``analysis.json`` written by ``tools/check_fileless.py`` (run by
+``tools/check_fileless.sh``) for one sample (stock Volatility 3 and the zram plugins run on the
+same image, compared with the fill-time SHA-256 of every staged file and page; the truth folder
+ships the one recorded when the sample was made, as ``vol/analysis.json``), plus the guest's ``kernel.txt`` and
 ``defaults_boot1.txt`` (the distribution's zram setup as booted). Output keeps every number the
 README and the paper quote, copied, not recomputed; the per-page lists are left out.
 
-Usage: python3 tools/fileless_summary.py TRUTH_DIR results/fileless_F-fedora44.json
+Usage: python3 tools/fileless_summary.py TRUTH_DIR results/fileless_F-fedora44.json [ANALYSIS]
+(ANALYSIS defaults to TRUTH_DIR/vol/analysis.json)
 """
 
 import json
@@ -38,7 +40,12 @@ def zram_defaults(path):
 
 def main():
     truth, out = sys.argv[1], sys.argv[2]
-    with open(os.path.join(truth, "vol", "analysis.json"), encoding="utf-8") as handle:
+    analysis = (
+        sys.argv[3]
+        if len(sys.argv) > 3
+        else os.path.join(truth, "vol", "analysis.json")
+    )
+    with open(analysis, encoding="utf-8") as handle:
         checks = json.load(handle)["checks"]
     with open(os.path.join(truth, "kernel.txt"), encoding="utf-8") as handle:
         banner = handle.readline().strip()
