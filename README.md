@@ -63,6 +63,20 @@ process against the previous version (3,056 to 4,623 pages/s on all pages).
 - lz4 and zstd zram devices, recompression (priority bits), written-back pages, swap cache.
 - `--save-config` / `-c` round trip of the replaced layer.
 
+## How a swapped page is read
+
+1. The page walk ends in a non-present PTE holding a swap entry: type in bits 59..63, offset stored
+   inverted in bits 9..58 (L1TF mitigation).
+2. `LinuxZramIntel32e._translate` maps that to `swap_layers/swap_layers<type>`, a `ZramSwapLayer`,
+   at byte `offset * 4096`. Types without a zram layer raise the framework's
+   `SwappedInvalidAddressException` (disk swap) or the original page fault (migration, hwpoison,
+   device and marker entries).
+3. `ZramSwapLayer` checks the swap cache first (`swapper_spaces[type][offset >> 14]`, an XArray),
+   because a page there is the current copy. Otherwise it reads `zram->table[offset]`.
+4. Same-filled slots expand their 8-byte word; huge slots are stored raw; compressed slots go through
+   zsmalloc (handle, obj, `struct page`, zspage, size class, object header check, second page if the
+   object spans) and the device's algorithm.
+
 ## Usage
 
 ```
