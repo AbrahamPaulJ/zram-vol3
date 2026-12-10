@@ -1,0 +1,190 @@
+# This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
+# which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
+#
+"""ZramSwapLayer, LinuxZramIntel32e, discovery and the automagic on a synthetic kernel.
+
+A process address space maps, page by page: a resident page, swap PTEs to zram slots 1 to 5
+(compressed, spanning, same-filled, huge, written back), a disk swap entry (type 1), a migration
+entry (type 29) and an empty PTE. The process layer is built the way
+``GenericIntelProcess._add_process_layer`` builds it (parent's configuration and class).
+"""
+
+import hashlib
+
+import pytest
+from volatility3.framework import exceptions
+from volatility3.framework.configuration import requirements
+from volatility3.plugins.zram_support import automagic, discovery, layers, swap_pte
+
+from . import synthetic
+from .test_zram_eras import populate
+
+BASE = 0x7F0000000000
+
+
+def build(era_name="6.8", with_zram=True, disk_swap=True):
+    era = synthetic.ERAS[era_name]
+    m = synthetic.Machine(era)
+    z = synthetic.ZramBuilder(m) if with_zram else None
+    expected = populate(z) if z else {}
+    synthetic.add_swap_areas(m, z, disk_swap=disk_swap)
+    pml4 = m.new_address_space()
+    resident = m.alloc_pfn()
+    m.write_phys(resident, 0, b"RESIDENT" * 512)
+    m.map(pml4, BASE, resident, synthetic.USER_PTE_FLAGS)
+    for i, slot in enumerate([1, 2, 3, 4, 5], start=1):
+        m.set_pte(pml4, BASE + i * 4096, swap_pte.encode(0, slot))
+    m.set_pte(pml4, BASE + 6 * 4096, swap_pte.encode(1, 9))
+    m.set_pte(pml4, BASE + 7 * 4096, swap_pte.encode(29, 1234))
+    context, layer_name, table = m.build()
+    return context, layer_name, table, pml4, expected, z
+
+
+def process_layer(context, parent_name, pml4):
+    """Same steps as GenericIntelProcess._add_process_layer (volatility3 2.28.2)."""
+    parent = context.layers[parent_name]
+    config = parent.build_configuration()
+    config["memory_layer"] = parent.config["memory_layer"]
+    config["page_map_offset"] = pml4 * 4096
+    context.config.splice("temporary.proc", config)
+    layer = parent.__class__(context, config_path="temporary.proc", name="proc")
+    context.add_layer(layer)
+    return layer
+
+
+@pytest.fixture(params=["6.8", "6.12", "7.x"])
+def installed(request):
+    context, layer_name, table, pml4, expected, z = build(request.param)
+    assert automagic.install(context, layer_name, table, 0) == [0]
+    return context, layer_name, pml4, expected, z
+
+
+def test_install_replaces_kernel_layer(installed):
+    context, layer_name, _, _, _ = installed
+    kernel_layer = context.layers[layer_name]
+    assert type(kernel_layer) is layers.LinuxZramIntel32e
+    swap_name = kernel_layer.swap_layer_for(0)
+    assert isinstance(context.layers[swap_name], layers.ZramSwapLayer)
+    assert kernel_layer.swap_layer_for(1) is None
+    assert swap_name in kernel_layer.dependencies
+    plain = context.layers[context.layers[swap_name].config["kernel_layer"]]
+    assert type(plain).__name__ == "LinuxIntel32e"
+
+
+def test_process_layer_reads_zram_pages(installed):
+    context, layer_name, pml4, expected, _ = installed
+    proc = process_layer(context, layer_name, pml4)
+    assert type(proc) is layers.LinuxZramIntel32e
+    assert proc.read(BASE, 8) == b"RESIDENT"
+    for i, slot in enumerate([1, 2, 3, 4], start=1):
+        data = proc.read(BASE + i * 4096, 4096)
+        assert hashlib.sha256(data).hexdigest() == expected[slot][1], slot
+        assert proc.swap_entry(BASE + i * 4096) == (0, slot)
+        assert proc.is_valid(BASE + i * 4096, 4096)
+    assert proc.swap_entry(BASE) is None
+
+
+def test_unreadable_pages(installed):
+    context, layer_name, pml4, _, _ = installed
+    proc = process_layer(context, layer_name, pml4)
+    written_back = BASE + 5 * 4096
+    assert not proc.is_valid(written_back)
+    with pytest.raises(exceptions.InvalidAddressException):
+        proc.read(written_back, 16)
+    assert proc.read(written_back, 16, pad=True) == bytes(16)
+    with pytest.raises(exceptions.SwappedInvalidAddressException) as disk:
+        proc.translate(BASE + 6 * 4096)
+    assert disk.value.swap_offset == 9 * 4096
+    with pytest.raises(exceptions.PagedInvalidAddressException) as migration:
+        proc.translate(BASE + 7 * 4096)
+    assert not isinstance(migration.value, exceptions.SwappedInvalidAddressException)
+    with pytest.raises(exceptions.PagedInvalidAddressException):
+        proc.translate(BASE + 8 * 4096)
+
+
+def test_mapping_includes_zram_pages(installed):
+    context, layer_name, pml4, _, _ = installed
+    proc = process_layer(context, layer_name, pml4)
+    swap_name = proc.swap_layer_for(0)
+    mapped = list(proc.mapping(BASE, 9 * 4096, ignore_errors=True))
+    # mapping() merges neighbouring pages that are contiguous in the same layer: expand per page.
+    by_offset = {}
+    for offset, size, mapped_offset, _, layer in mapped:
+        for delta in range(0, size, 4096):
+            by_offset[offset + delta] = (mapped_offset + delta, layer)
+    assert by_offset[BASE][1] == "memory"
+    for i, slot in enumerate([1, 2, 3, 4], start=1):
+        assert by_offset[BASE + i * 4096] == (slot * 4096, swap_name)
+    assert BASE + 5 * 4096 not in by_offset
+    padded = proc.read(BASE, 9 * 4096, pad=True)
+    assert len(padded) == 9 * 4096
+
+
+def test_stock_layer_sees_nothing():
+    """The "before" view: the same image without the zram layer cannot read the swapped pages."""
+    context, layer_name, _, pml4, _, _ = build("6.8")
+    proc = process_layer(context, layer_name, pml4)
+    assert type(proc).__name__ == "LinuxIntel32e"
+    assert proc.read(BASE, 8) == b"RESIDENT"
+    for i in range(1, 5):
+        assert not proc.is_valid(BASE + i * 4096)
+
+
+def test_swap_layer_direct_reads():
+    context, layer_name, table, _, expected, z = build("6.8")
+    automagic.install(context, layer_name, table, 0)
+    swap = context.layers[context.layers[layer_name].swap_layer_for(0)]
+    assert swap.maximum_address == z.num_slots * 4096 - 1
+    across = swap.read(2 * 4096 - 100, 200)
+    assert across[:100] == swap.read(2 * 4096 - 100, 100)
+    assert across[100:] == swap.read(2 * 4096, 100)
+    assert swap.is_valid(4096, 4 * 4096)
+    assert not swap.is_valid(4096, 5 * 4096)  # slot 5 is written back
+    assert not swap.is_valid(z.num_slots * 4096, 1)
+    with pytest.raises(exceptions.LayerException):
+        swap.write(4096, b"x")
+    assert swap.page(1) is swap.page(1)  # second read comes from the cache
+
+
+def test_discovery():
+    context, layer_name, table, _, _, z = build("6.8")
+    module = context.module(table, layer_name, offset=0)
+    areas = list(discovery.swap_areas(module))
+    assert [a.swap_type for a in areas] == [0, 1]
+    assert areas[0].is_zram and areas[0].zram_address == z.zram  # canonical address
+    assert areas[0].disk_name == "zram0" and areas[0].priority == 100
+    assert not areas[1].is_zram and areas[1].disk_name == "vda2" and areas[1].priority == -2
+
+
+def test_install_without_zram_changes_nothing():
+    context, layer_name, table, _, _, _ = build("6.8", with_zram=False)
+    assert automagic.install(context, layer_name, table, 0) is None
+    assert type(context.layers[layer_name]).__name__ == "LinuxIntel32e"
+
+
+def test_automagic_entry_point_and_disable():
+    context, layer_name, table, pml4, _, _ = build("6.8")
+    requirement = requirements.ModuleRequirement(name="kernel", architectures=["Intel64"])
+    context.config["plugins.Test.kernel.layer_name"] = layer_name
+    context.config["plugins.Test.kernel.symbol_table_name"] = table
+    context.config["automagic.LinuxZramSwap.zram_disable"] = True
+    magic = automagic.LinuxZramSwap(context, "automagic.LinuxZramSwap")
+    magic(context, "plugins.Test", requirement)
+    assert type(context.layers[layer_name]).__name__ == "LinuxIntel32e"
+    context.config["automagic.LinuxZramSwap.zram_disable"] = False
+    magic = automagic.LinuxZramSwap(context, "automagic.LinuxZramSwap")
+    magic(context, "plugins.Test", requirement)
+    assert type(context.layers[layer_name]) is layers.LinuxZramIntel32e
+    proc = process_layer(context, layer_name, pml4)
+    assert proc.read(BASE + 3 * 4096, 8) == bytes.fromhex("4847464544434241")
+
+
+def test_saved_configuration_rebuilds_layers():
+    """build_configuration of the new kernel layer carries the swap layers (for --save-config)."""
+    context, layer_name, table, _, _, _ = build("6.8")
+    automagic.install(context, layer_name, table, 0)
+    config = context.layers[layer_name].build_configuration()
+    assert config["class"].endswith("LinuxZramIntel32e")
+    assert config["swap_layers.number_of_elements"] == 1
+    assert config["swap_layers.swap_layers0.class"].endswith("ZramSwapLayer")
+    assert config["swap_layers.swap_layers0.swap_type"] == 0

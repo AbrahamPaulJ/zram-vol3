@@ -54,6 +54,7 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
     count = int(module.object_from_symbol("nr_swapfiles"))
     table = module.object_from_symbol("swap_info")
     has_zram_types = module.has_type("zram")
+    canonical = module.context.layers[module.layer_name].canonicalize
     for swap_type in range(min(count, table.vol.count)):
         pointer = table[swap_type]
         if not pointer:
@@ -69,11 +70,11 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
                     candidate = int(disk.private_data)
                     device = module.object(object_type="zram", offset=candidate, absolute=True)
                     if int(device.disk) == disk.vol.offset:
-                        zram_address = candidate
+                        zram_address = canonical(candidate)
             file_name = _file_name(info.swap_file.dereference()) if info.swap_file else None
             yield SwapArea(
                 swap_type=swap_type,
-                address=pointer.dereference().vol.offset,
+                address=canonical(pointer.dereference().vol.offset),
                 flags=int(info.flags),
                 priority=int(info.prio),
                 pages=int(info.pages),
