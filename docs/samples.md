@@ -2,7 +2,9 @@
 
 Download: **SAMPLES_URL** (placeholder until the samples are published).
 
-Four memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging), each an ELF
+Seven memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
+D for the translation layer, and three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
+owners. Each is an ELF
 core written by QMP `dump-guest-memory` with the guest paused, so the image is consistent (no
 smear). Each comes with the symbol file (ISF) of its kernel, which includes the zram module's
 types, and the ground truth recorded inside the guest. The guest is a disposable VM made for these
@@ -17,15 +19,17 @@ the images.
 | `B-7.0.0-43.elf.xz` | sample B | 762,541,736 |
 | `C-6.1.elf.xz` | sample C | 158,547,828 |
 | `D-6.8.elf.xz` | sample D | 306,062,764 |
-| `6.8.0-147-generic.json.xz` | ISF for A and D (vmlinux plus zram.ko types) | 3,334,976 |
-| `7.0.0-43-generic.json.xz` | ISF for B | 3,839,060 |
-| `6.1.0-58-cloud-amd64.json.xz` | ISF for C | 1,803,384 |
+| `U3-probe-6.1.elf.xz`, `U3-probe-6.8.elf.xz`, `U3-probe-7.0.elf.xz` | U3 probe images | 74,612,572 / 109,039,236 / 141,756,144 |
+| `6.8.0-147-generic.json.xz` | ISF for A, D and the 6.8 probe (vmlinux plus zram.ko types) | 3,334,976 |
+| `7.0.0-43-generic.json.xz` | ISF for B and the 7.0 probe | 3,839,060 |
+| `6.1.0-58-cloud-amd64.json.xz` | ISF for C and the 6.1 probe | 1,803,384 |
 | `A-6.8.truth.tar.xz`, `B-7.0.0-43.truth.tar.xz`, `C-6.1.truth.tar.xz` | ground-truth folder of each lab sample | 684,592 / 682,940 / 668,720 |
 | `D-6.8.truth.tar.xz` | ground-truth folder of sample D | 3,413,120 |
+| `U3-probe-6.1.truth.tar.xz`, `U3-probe-6.8.truth.tar.xz`, `U3-probe-7.0.truth.tar.xz` | ground-truth folder of each probe | 115,736 / 115,528 / 124,796 |
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
 | `SHA256SUMS` | SHA-256 of every file above | |
 
-Total: 1,359,015,132 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
+Total: 1,684,779,678 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
 compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
 dump time (below).
@@ -46,6 +50,9 @@ One ISF per directory: Volatility picks the ISF by banner from the directory giv
 | `B-7.0.0-43.elf` | 2,164,459,643 | `d3ce568125f75a02ba148e64e2943f8fc33bb540882843dc6c1ada0d5a3672c8` |
 | `C-6.1.elf` | 2,164,394,051 | `256beec2f22394618312ca9df33d1921a81484b915014dd2c0f119980b8cce14` |
 | `D-6.8.elf` | 2,164,459,643 | `ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017` |
+| `U3-probe-6.1.elf` | 2,164,394,051 | `56acca707c62452942fc515c9e49b7a39b8da73dc40d90ea6b9091d92181a5c1` |
+| `U3-probe-6.8.elf` | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
+| `U3-probe-7.0.elf` | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 
 ## Lab samples A, B, C: what they prove
 
@@ -123,3 +130,48 @@ per-process pagemap before and after the dump (`procs.json`, `procs.after.json`)
 strings were found in `/proc/PID/mem` after the dump (`strings_found.json`), the stress log, the zram
 state before the dump, and `baseline/`, the stock Volatility output recorded when the sample was
 made.
+
+## U3 probe images: what they prove
+
+One image per kernel (Debian 12 6.1.0-58-cloud-amd64, Ubuntu 24.04 6.8.0-147-generic, Ubuntu 24.04 HWE
+7.0.0-43-generic), each with one 1 GB lzo-rle zram swap device. A probe process in its own systemd unit
+(`u3probe.service`) creates shmem objects with known content (every 4 KiB page starts with a header
+naming the run, object and index; SHA-256 of each page recorded at fill time), then the unit's cgroup
+is pushed into zram with `memory.reclaim`:
+
+| Object | Path in the image | Kind | Pages | Held by |
+|---|---|---|---|---|
+| `memfd` | `/memfd:u3probe-memfd` | memfd, mapped | 512 | the probe (fd and mapping) |
+| `elf` | `/memfd:u3probe-elf` | memfd holding a copy of `/usr/bin/ls` | 37 / 35 / 35 | the probe |
+| `shm` | `/dev/shm/u3probe-shm.bin` | tmpfs file | 256 | nobody (closed) |
+| `tmpfs` | `/mnt/u3tmp/u3probe-tmpfs.bin` | file on a fresh tmpfs mount | 256 | nobody |
+| `memfd_thp` | `/memfd:u3probe-memfd-thp` | memfd, written with `shmem_enabled=always` | 1,024 | the probe (fd) |
+| `huge` | `/mnt/u3huge/u3probe-huge.bin` | file on a `huge=always` tmpfs | 1,024 | nobody |
+| `memfd_64k` (7.0 only) | `/memfd:u3probe-memfd-64k` | memfd, written with the 64 kB mTHP setting | 256 | the probe (fd) |
+
+Probe PIDs: 613 (6.1), 1587 (6.8), 1559 (7.0). Check one with (CACHE: a Volatility cache directory):
+
+```
+python3 tools/check_shmem.py U3-probe-7.0.elf S/70 T/U3-probe-7.0 --cache-path CACHE --json out.json
+python3 tools/check_owners.py U3-probe-7.0.elf S/70 --probe T/U3-probe-7.0 --cache-path CACHE --json owners.json
+```
+
+Expected results (`results/check_shmem_U3-probe-*.json`, `results/check_owners_U3-probe-*.json`):
+
+| Probe | Files found | Pages = fill-time SHA-256 | Swapped (in zram) = SHA-256 | Swapped pages with the right owner | Stock `pagecache`: memfds listed, swapped pages recovered |
+|---|---|---|---|---|---|
+| 6.1 | 6 of 6 | 3,109 / 3,109 | 2,048 / 2,048 | 2,048 / 2,048 | 0 of 3, 0 |
+| 6.8 | 6 of 6 | 3,107 / 3,107 | 2,560 / 2,560 | 2,560 / 2,560 | 0 of 3, 0 |
+| 7.0 | 7 of 7 | 3,363 / 3,363 | 3,363 / 3,363 | 3,363 / 3,363 | 0 of 4, 0 |
+
+On 6.1 and 6.8 the two memfds the probe maps are resident and everything else is in zram (on 6.1
+`huge` is half resident, as one 2 MiB folio); on 7.0 every page is in zram, and `memfd_thp` and `huge`
+were swapped as whole 2 MiB folios (order-9 swap entries). Every swapped probe page is charged to
+`/system.slice/u3probe.service`.
+
+The truth folder of a probe holds `probe.json` (objects, sizes and the fill-time SHA-256 of every
+page), `truth.json` and `truth.after.json` (`mincore` per page, the probe's pagemap and smaps, read
+before and after the dump), `truth_before.json` (before reclaim), `summary*.txt`, `consistency.txt`
+(no entry changed across the dump), `thp_settings.txt`, `reclaim.txt`, `zram_setup.txt`,
+`timings.txt`, `dump_truth/` (process list, modules, kernel), the output of the throwaway check
+plugin used before the entry's plugins existed (`u3check.txt`) and `sha256.txt`.

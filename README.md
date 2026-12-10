@@ -4,13 +4,98 @@ A Volatility 3 translation layer and plugins that make Linux **zram** pages (com
 RAM, on the zsmalloc allocator) readable to every existing Linux plugin. Without it, Volatility 3
 treats a page swapped to zram as missing; with it, the page is decompressed on demand and read like
 any resident page. No framework patch and no change to any plugin: only `-p zram-vol3/plugins`.
+It also reaches what no page table points at: **files in tmpfs, `/dev/shm` and memfds** (where
+fileless payloads are staged) whose pages were swapped to zram, and the **owner of every zram
+slot** (process and address, or file and page, plus its memory cgroup).
 
-Status (2026-12-11): tested on real memory images of three kernel lines, **6.1, 6.8 and 7.0**:
-all **37,345 of 37,345** swapped marker pages decode to the bytes the process wrote, on LZO-RLE,
-LZ4 and Zstandard devices. The full write-up is [`docs/paper.md`](docs/paper.md)
-([PDF](docs/paper.pdf)). Every number below comes from a file in `results/`, produced by the
-scripts in `tools/` (see "Reproducing the numbers"); `tools/check_claims.py` fails if this README
-holds a number that is not in those files.
+Status (2026-12-11), on real memory images of three kernel lines, **6.1, 6.8 and 7.0**:
+
+- **Process pages**: all **37,345 of 37,345** swapped marker pages decode to the bytes the process
+  wrote, on LZO-RLE, LZ4 and Zstandard devices.
+- **tmpfs, `/dev/shm` and memfd files**: all **9,579 of 9,579** pages of 19 staged files rebuilt
+  with their fill-time SHA-256, **7,971** of them from zram; stock Volatility recovers **0** of
+  those swapped pages and lists **0 of 10** memfds.
+- **Slot owners**: **45,316 of 45,316** swapped truth pages attributed to the right process and
+  address (or file and page), on six images.
+
+The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)). Every number below
+comes from a file in `results/`, produced by the scripts in `tools/` (see "Reproducing the
+numbers"); `tools/check_claims.py` fails if this README holds a number that is not in those files.
+
+## Fileless payloads: tmpfs, `/dev/shm` and memfd pages in zram
+
+Attackers stage payloads where a disk scan never looks. MITRE ATT&CK
+[T1027.011](https://attack.mitre.org/techniques/T1027/011/) (Fileless Storage) names Linux shared
+memory directories such as `/dev/shm`, "mapped directly to RAM and not stored on the disk".
+Elastic Security Labs reports [BPFDoor](https://www.elastic.co/security-labs/a-peek-behind-the-bpfdoor)
+copying itself into `/dev/shm` and [PUMAKIT](https://www.elastic.co/security-labs/declawing-pumakit)
+running its payloads from `memfd_create` files (`/memfd:tgt (deleted)`). These files are shmem
+pages, and an idle one is swapped like any other memory: into zram. Its page table entries are
+then cleared and the swap entry is kept only in the file's own page index (an XArray), so the
+layer above cannot reach it, and neither can stock Volatility:
+
+- `linux.pagecache.Files` does not list memfds at all (they live on the kernel's internal
+  `shm_mnt`, which no mount namespace shows);
+- `linux.pagecache.InodePages` returns only resident pages: given the inode, it recovers 0 swapped
+  shmem pages on every kernel, and on 6.1 it aborts on a partly resident 2 MiB folio.
+
+`linux.zram.ShmemFiles` lists every file on every shmem superblock (tmpfs mounts, `/dev/shm`,
+memfds, SysV shared memory, shared anonymous memory) with its holder PIDs, and `--dump` rebuilds
+the file from its resident pages and the pages decompressed from zram. `linux.zram.ShmemPages`
+gives the source of each page (resident, zram, swap cache, disk swap).
+
+Evaluated on three probe images: a process in its own systemd unit writes six objects (a 2 MiB
+memfd, a memfd holding an ELF, a closed `/dev/shm` file, a file on a fresh tmpfs, a 4 MiB memfd and
+a 4 MiB file on a `huge=always` tmpfs; on 7.0 also a memfd under the 64 kB mTHP setting), each
+4 KiB page with known content and its SHA-256 recorded at fill time, then reclaims its cgroup into
+zram. `tools/check_shmem.py` hashes every page of each file `--dump` wrote
+(`results/check_shmem_U3-probe-*.json`, summed in `results/u1u3_summary.json`):
+
+| Probe image | Files found | Pages = fill-time SHA-256 | of them from zram | Resident / swapped = guest's `mincore` | Stock: memfds listed, swapped pages recovered |
+|---|---|---|---|---|---|
+| 6.1 (Debian 12) | 6 of 6 | **3,109 / 3,109** | 2,048 / 2,048 | 3,109 / 3,109 | 0 of 3, 0 |
+| 6.8 (Ubuntu 24.04) | 6 of 6 | **3,107 / 3,107** | 2,560 / 2,560 | 3,107 / 3,107 | 0 of 3, 0 |
+| 7.0 (Ubuntu 24.04 HWE) | 7 of 7 | **3,363 / 3,363** | 3,363 / 3,363, of which 2,048 in 2 MiB swap entries | 3,363 / 3,363 | 0 of 4, 0 |
+
+- On 7.0 a 2 MiB shmem folio is swapped whole, as one order-9 swap entry plus sibling slots; stock
+  Volatility's XArray walker drops swap entries and aborts the file on siblings. On 6.1 the huge
+  file is half resident as one 2 MiB folio, half in zram.
+- The memfds are found with their holder PID; the closed `/dev/shm` and tmpfs files, held by no
+  process, through the shmem superblocks and `shmem_swaplist`.
+- `ShmemFiles` takes 22.1 / 34.8 / 40.5 s per image (6.1 / 6.8 / 7.0, whole `vol` run).
+
+```
+vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemFiles --swapped
+vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf -o out linux.zram.ShmemFiles --path /dev/shm/u3probe-shm.bin --dump
+vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemPages --pid 1559
+```
+
+## Who owns a zram slot: `linux.zram.Slots` and `linux.zram.YaraScan`
+
+`linux.zram.Slots` reads every used slot of every zram device without starting from a process and
+names its owner: the process and virtual address whose swap PTE points at it, or the shmem file
+and page index whose XArray holds it, and the memory cgroup the slot was charged to (`swap_cgroup`,
+in the layouts of 6.1 to 7.0 and Fedora's `mem_cgroup_ids`). `linux.zram.YaraScan` runs a YARA rule
+over every slot and prints each hit with that owner. `tools/check_owners.py`
+(`results/check_owners_*.json`):
+
+| Image | Swapped truth pages with the right owner | Slot SHA-256 = fill time | cgroup of those slots |
+|---|---|---|---|
+| A (6.8), marker PID 1396 + exact address | **12,260 / 12,260** | 12,260 | `/system.slice/zmarker.service` |
+| B (7.0), marker PID 1411 | **12,285 / 12,285** | 12,285 | same |
+| C (6.1), marker PID 633 | **12,800 / 12,800** | 12,800 | same |
+| U3 probes 6.1 / 6.8 / 7.0, file + page index | **2,048 / 2,560 / 3,363**, all | all | `/system.slice/u3probe.service` |
+
+Of the 59,013 used slots on these six images, 59,012 have an owner; the remaining one (on the 6.1
+probe, charged to the probe's cgroup) is referenced by no PTE and no file, and is reported as
+`unattributed` (cause not traced). Slot 0 of each device is reported as the swap header.
+
+YARA over every slot of sample D (`tools/check_yara.py`, `results/check_yara_D-6.8.json`):
+`linux.zram.YaraScan` finds **3,936** hits, each with its process owner. Stock
+`linux.vmayarascan.VmaYaraScan` through the layer finds 4,006, of which 3,936 are on swapped pages:
+**the same 3,936 (PID, address, rule, string), 0 found by only one of them**. The other 70 are on
+resident pages, which YaraScan does not scan. It scans slots, not processes, so a hit whose owner
+cannot be named is still reported (owner `unattributed`).
 
 ## Deployment and scope
 
@@ -47,13 +132,15 @@ git clone <this repository> zram-vol3
 - `lz4` and `zstandard` are optional: without `lz4` a pure-Python LZ4 decoder is used; without
   `zstandard` (or Python 3.14's `compression.zstd`) zstd pages are reported as unreadable. LZO and
   LZO-RLE, the kernel default, need nothing extra.
-- `yara-python` is only for the `linux.vmayarascan` example below.
+- `yara-python` (or `yara-x`) is only for `linux.zram.YaraScan` and the `linux.vmayarascan`
+  example below.
 - The unit tests also need `pip install pytest`.
 
 ## Samples and symbols
 
-Four memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
-symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums. Download:
+Seven memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
+symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums: A to D for the
+layer, and the three U3 probe images for the shmem plugins and slot owners. Download:
 **SAMPLES_URL** (placeholder until the samples are published). What each sample proves and the
 output to expect: [`docs/samples.md`](docs/samples.md).
 
@@ -63,10 +150,14 @@ output to expect: [`docs/samples.md`](docs/samples.md).
 | `B-7.0.0-43.elf` (lab) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as A | 2,164,459,643 (762,541,736) | `d3ce568125f75a02ba148e64e2943f8fc33bb540882843dc6c1ada0d5a3672c8` |
 | `C-6.1.elf` (lab) | Debian 12, 6.1.0-58-cloud-amd64 | as A | 2,164,394,051 (158,547,828) | `256beec2f22394618312ca9df33d1921a81484b915014dd2c0f119980b8cce14` |
 | `D-6.8.elf` (scenario) | Ubuntu 24.04, 6.8.0-147-generic | Ubuntu's `systemd-zram-generator` defaults | 2,164,459,643 (306,062,764) | `ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017` |
+| `U3-probe-6.1.elf` (U3 probe) | Debian 12, 6.1.0-58-cloud-amd64 | one device, lzo-rle | 2,164,394,051 (74,612,572) | `56acca707c62452942fc515c9e49b7a39b8da73dc40d90ea6b9091d92181a5c1` |
+| `U3-probe-6.8.elf` (U3 probe) | Ubuntu 24.04, 6.8.0-147-generic | as above | 2,164,459,643 (109,039,236) | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
+| `U3-probe-7.0.elf` (U3 probe) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as above | 2,164,459,643 (141,756,144) | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 
 Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first. The whole set, with ISFs,
-truth archives and `SHA256SUMS`, is 1,359,015,132 bytes (`results/samples_release.tsv`). The ISF must include zram.ko's types (zram is a module), so each kernel comes with its
-own symbol file. Put it in a directory and pass that directory with `-s` (or copy it under
+truth archives and `SHA256SUMS`, is 1,684,779,678 bytes (`results/samples_release.tsv`). The ISF must
+include zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the
+probes share the ISFs of C, A and B). Put it in a directory and pass that directory with `-s` (or copy it under
 `volatility3/symbols/linux/`).
 
 To build an ISF for your own image:
@@ -203,7 +294,9 @@ every output line (`results/side_effects.json`):
 | zsmalloc object reader | Three obj encodings (up to 6.8, 6.9 to 7.2, 7.3+), each for 52- and 46-bit physical address builds, objects spanning two pages, huge zspages; every object's `handle \| OBJ_ALLOCATED_TAG` header is checked and the encodings are retried until one matches |
 | zram slot decoding | Compressed, same-filled, huge, written back, empty; flag bits and `ZRAM_FLAG_SHIFT` come from `enum zram_pageflags` in the ISF; recompression priority selects the algorithm |
 | Layers and automagic | `ZramSwapLayer`; `ZramIntel32e` / `LinuxZramIntel32e`; the `LinuxZramSwap` automagic finds zram swap areas from `swap_info[]` and installs the layers; process layers inherit them; `--save-config` / `-c`, `-r json` and volshell work with it |
-| Plugins | `linux.swap.Areas`, `linux.zram.Devices`, `linux.zram.Pages`, `linux.zram.Coverage`, `linux.zram.Slots` |
+| shmem, tmpfs and memfd files | Every shmem superblock (`super_blocks`, `s_type == &shmem_fs_type`, including the internal `shm_mnt`) and `shmem_swaplist`; an XArray walker that keeps swap value entries and folds sibling slots into large entries (order 9 on 7.0); page j of a swap entry read through the zram layer at offset + j, swap cache first; paths from dentries plus `linux.mountinfo` (tmpfs inode numbers repeat across mounts, so files are keyed by inode address) |
+| Slot owners | Swap PTEs of every task with an `mm` (each `mm` once) and swap entries of every shmem file; cgroup from `swap_cgroup_ctrl` in both layouts (page array up to 6.13, flat array from 6.14), id mapped through `mem_cgroup_idr`, `mem_cgroup_ids` (Fedora) or `mem_cgroup_private_ids` (7.0) and checked against `mem_cgroup.id` |
+| Plugins | `linux.swap.Areas`, `linux.zram.Devices`, `linux.zram.Pages`, `linux.zram.Coverage`, `linux.zram.Slots` (2.0.0, owner columns), `linux.zram.ShmemFiles`, `linux.zram.ShmemPages`, `linux.zram.YaraScan` (offered when yara-python or yara-x imports, as stock `yarascan`) |
 
 ## Still needs a real image
 
@@ -213,6 +306,14 @@ every output line (`results/side_effects.json`):
   real images only the "not in the swap cache" case occurs).
 - Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), 5.15, and 7.3 or later:
   unit-tested only.
+- shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
+  slot with two owners (a swapped page shared after `fork`), SysV and shared anonymous memory with
+  swapped pages, shmem pages on disk swap or written back, Fedora's `mem_cgroup_ids` (6.19), and a
+  YARA hit inside a shmem file (sample D has none; no rule was run over a probe image).
+- `linux.zram.YaraScan` scans each slot as its own page, so a string split across two swapped pages
+  is missed (VmaYaraScan finds it; 0 such hits on sample D). Holder PIDs come from fd tables and
+  mappings only.
+- The shmem plugins were run with release 2.28.2 only, not with `develop`.
 
 ## Notes
 
@@ -243,6 +344,12 @@ python3 tools/bash_rows.py D-6.8.elf S T/D-6.8 1436 --json results/bash_rows_D.j
 python3 tools/side_effects.py --vol venv/bin/vol --symbols S --sample D=D-6.8.elf \
     --sample sample1=NON_ZRAM.elf --work WORK --out results/side_effects.json
 tools/time_plugins.sh venv/bin/vol S D-6.8.elf A-6.8.elf toy_implant.yar results/timings.tsv
+# U3 and U1 (CACHE: a Volatility cache directory for these runs; 6.1 and 6.8 as 7.0, B and C as A)
+python3 tools/check_shmem.py U3-probe-7.0.elf S T/U3-probe-7.0 --cache-path CACHE --json results/check_shmem_U3-probe-7.0.json
+python3 tools/check_owners.py A-6.8.elf S --marker T/A-6.8/marker.json --cache-path CACHE --json results/check_owners_A-6.8.json
+python3 tools/check_owners.py U3-probe-7.0.elf S --probe T/U3-probe-7.0 --cache-path CACHE --json results/check_owners_U3-probe-7.0.json
+python3 tools/check_yara.py D-6.8.elf S toy_implant.yar --cache-path CACHE --json results/check_yara_D-6.8.json
+python3 tools/u1u3_summary.py results/u1u3_summary.json
 python3 tools/repo_facts.py results/repo_facts.json
 python3 tools/bench_codecs.py --json results/bench_codecs.json
 python3 tools/check_claims.py
@@ -254,12 +361,16 @@ and writes `results/samples_release.tsv`; `tools/render_paper.py` renders `docs/
 
 ## Tests
 
-`python -m pytest` (no image needed): 725 tests, all passing in 15.1 s (WSL 2, Python 3.12.3,
+`python -m pytest` (no image needed): 770 tests, all passing in 14.86 s (WSL 2, Python 3.12.3,
 Volatility 2.28.2; `results/repo_facts.json`). They cover the codecs (vectors from real
 compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
 encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the
 automagic, `--save-config` reload and the swap cache (XArray, large folios) on a synthetic kernel
-with real page tables, and raw slot and page bytes taken from real 6.8, 7.0 and 6.1 images.
+with real page tables, and raw slot and page bytes taken from real 6.8, 7.0 and 6.1 images. For
+the shmem and owner code: the XArray walker (value and folio entries, sibling orders, three
+levels, corrupt nodes; 9 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
+files in the three `shmem_inode_info` layouts and every page source (29), and both `swap_cgroup`
+layouts, the cgroup id maps and the process owner index (7).
 `ruff check` and `ruff format --check` are clean.
 
 ## Prior work
@@ -282,6 +393,9 @@ This entry takes that idea and that goal from them. What is new here:
   kernel's own header tag.
 - **Current compressors**: LZO-RLE (the kernel default since 5.1, which general LZO libraries do
   not decode), LZ4 and Zstandard, plus a clean-room pure-Python LZO and LZO-RLE decoder.
+- **Memory no page table reaches**: tmpfs, `/dev/shm` and memfd files rebuilt from their swap
+  entries (including 7.0's 2 MiB entries), and an owner and cgroup for every zram slot, so YARA
+  over the whole device reports who held each hit.
 
 The crash utility also reads zram pages in kernel crash dumps, inside its interactive commands;
 see the paper's "Related work" for it and for Windows compressed-memory work in Volatility.

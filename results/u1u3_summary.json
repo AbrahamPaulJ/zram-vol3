@@ -1,0 +1,161 @@
+{
+ "what": "totals of tools/check_shmem.py, check_owners.py and check_yara.py results",
+ "u3_shmem": {
+  "per_kernel": {
+   "6.1": {
+    "objects": 6,
+    "objects_found": 6,
+    "pages": 3109,
+    "pages_hash_equal": 3109,
+    "swapped": 2048,
+    "swapped_hash_equal": 2048,
+    "state_equal_mincore": 3109,
+    "pages_hash_equal_pct": 100.0,
+    "swapped_in_large_value_entries": 0,
+    "memfds": 3,
+    "memfds_listed_by_stock": 0,
+    "stock_pages_by_path": 0,
+    "stock_pages_given_inode": 549,
+    "stock_swapped_recovered": 0,
+    "shmemfiles_seconds": 22.1,
+    "shmempages_seconds": 19.5
+   },
+   "6.8": {
+    "objects": 6,
+    "objects_found": 6,
+    "pages": 3107,
+    "pages_hash_equal": 3107,
+    "swapped": 2560,
+    "swapped_hash_equal": 2560,
+    "state_equal_mincore": 3107,
+    "pages_hash_equal_pct": 100.0,
+    "swapped_in_large_value_entries": 0,
+    "memfds": 3,
+    "memfds_listed_by_stock": 0,
+    "stock_pages_by_path": 0,
+    "stock_pages_given_inode": 547,
+    "stock_swapped_recovered": 0,
+    "shmemfiles_seconds": 34.8,
+    "shmempages_seconds": 29.9
+   },
+   "7.0": {
+    "objects": 7,
+    "objects_found": 7,
+    "pages": 3363,
+    "pages_hash_equal": 3363,
+    "swapped": 3363,
+    "swapped_hash_equal": 3363,
+    "state_equal_mincore": 3363,
+    "pages_hash_equal_pct": 100.0,
+    "swapped_in_large_value_entries": 2048,
+    "memfds": 4,
+    "memfds_listed_by_stock": 0,
+    "stock_pages_by_path": 0,
+    "stock_pages_given_inode": 0,
+    "stock_swapped_recovered": 0,
+    "shmemfiles_seconds": 40.5,
+    "shmempages_seconds": 30.1
+   }
+  },
+  "totals": {
+   "objects": 19,
+   "objects_found": 19,
+   "pages": 9579,
+   "pages_hash_equal": 9579,
+   "swapped": 7971,
+   "swapped_hash_equal": 7971,
+   "stock_swapped_recovered": 0,
+   "stock_pages_by_path": 0,
+   "stock_pages_given_inode": 1096,
+   "memfds": 10,
+   "memfds_listed_by_stock": 0,
+   "pages_hash_equal_pct": 100.0,
+   "swapped_hash_equal_pct": 100.0
+  }
+ },
+ "u1_owners": {
+  "per_image": {
+   "A": {
+    "truth_swapped": 12260,
+    "attributed": 12260,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 12260,
+    "used_slots": 14851,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 54.5
+   },
+   "B": {
+    "truth_swapped": 12285,
+    "attributed": 12285,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 12285,
+    "used_slots": 14866,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 61.5
+   },
+   "C": {
+    "truth_swapped": 12800,
+    "attributed": 12800,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 12800,
+    "used_slots": 15283,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 38.6
+   },
+   "U3 probe 6.1": {
+    "truth_swapped": 2048,
+    "attributed": 2048,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 2048,
+    "used_slots": 5540,
+    "unattributed_slots": 1,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 27.7
+   },
+   "U3 probe 6.8": {
+    "truth_swapped": 2560,
+    "attributed": 2560,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 2560,
+    "used_slots": 3073,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 50.0
+   },
+   "U3 probe 7.0": {
+    "truth_swapped": 3363,
+    "attributed": 3363,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 3363,
+    "used_slots": 5400,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 51.9
+   }
+  },
+  "totals": {
+   "truth_swapped": 45316,
+   "attributed": 45316,
+   "slot_sha256_match": 45316,
+   "used_slots": 59013,
+   "unattributed_slots": 1,
+   "slots_with_several_owners": 0,
+   "attributed_pct": 100.0,
+   "marker_attributed": 37345,
+   "probe_attributed": 7971,
+   "owned_slots": 59012
+  }
+ },
+ "u1_yara_D": {
+  "yarascan_rows": 3936,
+  "vmayarascan_hits": 4006,
+  "vmayarascan_hits_on_swapped_pages": 3936,
+  "found_by_both": 3936,
+  "only_vmayarascan_on_swapped_pages": 0,
+  "only_yarascan_process_hits": 0,
+  "vmayarascan_hits_on_resident_pages": 70
+ }
+}

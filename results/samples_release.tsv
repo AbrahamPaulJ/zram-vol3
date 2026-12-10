@@ -11,4 +11,10 @@ C-6.1.truth.tar.xz	668720		8323698
 D-6.8.elf.xz	306062764	1114	2164459643
 D-6.8.truth.tar.xz	3413120		27547569
 toy_implant.yar	326		
-total	1359015132		
+U3-probe-6.1.elf.xz	74612572	185	2164394051
+U3-probe-6.1.truth.tar.xz	115736		385844
+U3-probe-6.8.elf.xz	109039236	246	2164459643
+U3-probe-6.8.truth.tar.xz	115528		378306
+U3-probe-7.0.elf.xz	141756144	280	2164459643
+U3-probe-7.0.truth.tar.xz	124796		388228
+total	1684779678		

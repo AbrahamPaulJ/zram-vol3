@@ -2,7 +2,8 @@
 # This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
 # which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
 #
-# Builds the download set for samples A, B, C and D: each ELF core xz-compressed (and checked by
+# Builds the download set for samples A, B, C, D and the three U3 probe images (shmem, tmpfs and
+# memfd pages in zram on 6.1, 6.8 and 7.0): each ELF core xz-compressed (and checked by
 # decompressing it and comparing the SHA-256 with the one recorded at dump time), its ISF, its
 # ground-truth folder as .tar.xz, the YARA rule of sample D and a SHA256SUMS file. Resumable: a
 # finished file is renamed from .part, and finished files are skipped on the next run.
@@ -38,9 +39,12 @@ declare -A ISF=(
   [D-6.8]=symbols/6.8.0-147-generic.json.xz
   [B-7.0.0-43]=symbols-hwe/7.0.0-43-generic.json.xz
   [C-6.1]=symbols-deb12/6.1.0-58-cloud-amd64.json.xz
+  [U3-probe-6.1]=symbols-deb12/6.1.0-58-cloud-amd64.json.xz
+  [U3-probe-6.8]=symbols/6.8.0-147-generic.json.xz
+  [U3-probe-7.0]=symbols-hwe/7.0.0-43-generic.json.xz
 )
 
-for s in A-6.8 B-7.0.0-43 C-6.1 D-6.8; do
+for s in A-6.8 B-7.0.0-43 C-6.1 D-6.8 U3-probe-6.1 U3-probe-6.8 U3-probe-7.0; do
   src=$V/samples/$s.elf
   out=$R/$s.elf.xz
   if [ ! -f "$out" ]; then
