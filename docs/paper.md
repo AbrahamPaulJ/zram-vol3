@@ -8,6 +8,8 @@ comes from a file in the repository's `results/` directory; Appendix B lists whi
 ## Abstract
 
 On many Linux systems the swap device is not a disk but a compressed block device in RAM: zram.
+It is the default swap on Fedora (since Fedora 33) and on ChromeOS, and Android's memory
+management uses it (section 2.7), so an investigator meets it on everyday machines.
 When the kernel reclaims an anonymous page to zram, the page table entry that mapped it becomes a
 swap entry, and the page's contents move into a zsmalloc object, compressed with LZO-RLE, LZ4 or
 Zstandard. The bytes are still inside a full physical memory image, yet Volatility 3 cannot reach
@@ -23,7 +25,8 @@ does not say so. This paper describes a translation layer that closes that gap w
 the framework. A mixin added to the Intel 64-bit class the stacker chose for the kernel layer
 decodes x86_64 swap entries; a data layer per zram swap area walks `struct zram`, the slot table
 and zsmalloc to produce the original 4 KiB page; and an automagic installs both under the kernel
-layer, so every process layer that any plugin builds inherits the behaviour. Version differences across Linux 5.15 to 7.x (slot flag layout, zsmalloc
+layer, so every process layer that any plugin builds inherits the behaviour: every existing
+Linux plugin reads zram pages with no step beyond `-p`. Version differences across Linux 5.15 to 7.x (slot flag layout, zsmalloc
 object encoding, the `zpdesc` descriptor) are resolved from the symbol table where possible and
 checked against an in-object tag where not. Pages that cannot be produced are reported as absent,
 never guessed. We evaluate on three lab images from three kernels with per-page SHA-256 ground
@@ -41,7 +44,10 @@ reader walks every shmem superblock and `shmem_swaplist`, decodes value entries 
 (including the 2 MiB entries 7.0 writes when it swaps a large folio whole) and rebuilds each file.
 On three probe images (6.1, 6.8, 7.0) all 9,579 pages of 19 staged files equal their fill-time
 SHA-256, 7,971 of them read from zram; stock Volatility recovers none of those swapped pages and
-does not list memfds at all. A slot owner index names, for every used zram slot, the process and
+does not list memfds at all. On a stock Fedora 44 image (kernel 6.19, zram as Fedora ships it), a
+memfd-launched ELF, a deleted `/dev/shm` ELF and a tmpfs blob, 490 pages all in zram, are rebuilt
+with SHA-256 equal to the staged files, while stock Volatility gets 0 of those pages right. A
+slot owner index names, for every used zram slot, the process and
 virtual address or the shmem file and page index that refers to it, and the memory cgroup charged
 for it through `swap_cgroup`: all 45,316 swapped truth pages on six images are attributed
 correctly, and YARA over every slot of the scenario image finds exactly the 3,936 hits that the
@@ -414,7 +420,10 @@ changed before the device is initialised. The kernel configurations of the syste
 All our samples have recompression and writeback off (`CONFIG_ZRAM_MULTI_COMP` is not set on the
 three sample kernels, and no backing device is configured), while both are in the default kernel
 configuration of Fedora and Arch and enabled by default on ChromeOS. Those paths have not met a
-real image (section 7.3).
+real image (section 7.3). Compiled in is not the same as in use: on a stock Fedora 44 Cloud image
+(sample F, kernel 6.19.10), `zram-generator`'s default configuration sets up `zram0` with
+`lzo-rle`, no recompression algorithm and no backing device, so neither path is taken until an
+administrator configures it (`results/fileless_F-fedora44.json`, `zram_defaults`).
 
 ## 3 Related work
 
@@ -1376,8 +1385,11 @@ Each item below has unit tests on a synthetic kernel, but no sample contains it:
 - a shmem page found in the swap cache (no probe page was in it);
 - a slot with two owners (a swapped page shared after `fork`);
 - SysV shared memory and shared anonymous memory with swapped pages;
-- shmem pages on a disk swap device, and written-back zram slots under a shmem file;
-- Fedora's `mem_cgroup_ids` (6.19), until a Fedora sample exists.
+- shmem pages on a disk swap device, and written-back zram slots under a shmem file.
+
+Fedora's `mem_cgroup_ids` (6.19), listed here before, has since met a real image: on the stock
+Fedora 44 sample F every slot of the staged files and of the payloads' buffers carries the cgroup
+`/system.slice/zfl-stager.service` (`results/fileless_F-fedora44.json`, `slots`).
 
 The cgroup column of `Slots` and `YaraScan` covers 6.1 to 7.1 only: from 7.2 the kernel has no
 `swap_cgroup_ctrl` (section 4.10, commit 4e8e1c498de9) and the column is `NotAvailable`.

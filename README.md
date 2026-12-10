@@ -23,6 +23,15 @@ Status (2026-12-11), on real memory images of three kernel lines, **6.1, 6.8 and
   those swapped pages and lists **0 of 10** memfds.
 - **Slot owners**: **45,316 of 45,316** swapped truth pages attributed to the right process and
   address (or file and page), on six images.
+- **Stock Fedora 44** (Cloud image, kernel 6.19, zram as Fedora ships it): a memfd-launched ELF
+  (PUMAKIT style), a deleted `/dev/shm` ELF (BPFDoor style) and a tmpfs config blob, **490 pages**
+  all in zram, are rebuilt with SHA-256 equal to the staged files; stock Volatility gets **0** of
+  those pages right (`results/fileless_F-fedora44.json`).
+
+Reach: swap on zram is the default on Fedora (since Fedora 33) and on ChromeOS, part of Android's
+memory management, and on by default on Pop!_OS and Bazzite (sources in the paper, "Where zram is
+deployed"). An investigator meets it on every such machine, and every existing Volatility 3 Linux
+plugin reads through the layer with no extra step: add `-p zram-vol3/plugins`.
 
 The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)). Every number below
 comes from a file in `results/`, produced by the scripts in `tools/` (see "Reproducing the
@@ -326,8 +335,9 @@ every output line (`results/side_effects.json`):
   unit-tested only.
 - shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
   slot with two owners (a swapped page shared after `fork`), SysV and shared anonymous memory with
-  swapped pages, shmem pages on disk swap or written back, Fedora's `mem_cgroup_ids` (6.19), and a
-  YARA hit inside a shmem file (sample D has none; no rule was run over a probe image).
+  swapped pages, shmem pages on disk swap or written back, and a YARA hit inside a shmem file on
+  the probe images (sample D has none). The stock Fedora 44 sample now covers Fedora's
+  `mem_cgroup_ids` (6.19) and YARA hits in staged shmem files (`results/fileless_F-fedora44.json`).
 - `linux.zram.YaraScan` scans each slot as its own page, so a string split across two swapped pages
   is missed (VmaYaraScan finds it; 0 such hits on sample D). Holder PIDs come from fd tables and
   mappings only.

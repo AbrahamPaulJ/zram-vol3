@@ -1,0 +1,182 @@
+{
+ "devices": [
+  {
+   "Algorithm": "lzo-rle",
+   "Compressed bytes": 46126483,
+   "Device": "zram0",
+   "Disk size": 2049966080,
+   "Huge": 6107,
+   "Pages stored": 34649,
+   "Pool pages": 12142,
+   "Recompression algorithm 1": null,
+   "Recompression algorithm 2": null,
+   "Recompression algorithm 3": null,
+   "Same-filled": 4096,
+   "Slots": 500480,
+   "Swap type": 0,
+   "Written back": 0,
+   "struct zram": 18446614906894922752
+  }
+ ],
+ "kernel": "Linux version 6.19.10-300.fc44.x86_64 (mockbuild@4ae50e2f6b614b1a809cc64e77352d92) (gcc (GCC) 16.0.1 20260321 (Red Hat 16.0.1-0), GNU ld version 2.46-1.fc44) #1 SMP PREEMPT_DYNAMIC Wed Mar 25 18:23:49 UTC 2026",
+ "objects": {
+  "blob": {
+   "ours_dump_pages_equal_fill_time": 128,
+   "ours_dump_sha256_equal": true,
+   "ours_listed": true,
+   "ours_recovered": 128,
+   "pages": 128,
+   "size": 524288,
+   "stock_inodepages_pages_equal_fill_time": 0,
+   "stock_inodepages_sha256_equal": false,
+   "stock_pagecache_files_lists_it": true,
+   "truth_in_swap": 128
+  },
+  "memfd_elf": {
+   "ours_dump_pages_equal_fill_time": 181,
+   "ours_dump_sha256_equal": true,
+   "ours_listed": true,
+   "ours_recovered": 181,
+   "pages": 181,
+   "size": 739256,
+   "stock_maps_dump_pages_equal_fill_time": 0,
+   "stock_maps_dump_sha256_equal": false,
+   "stock_pagecache_files_lists_it": false,
+   "truth_in_swap": 181
+  },
+  "shm_deleted_elf": {
+   "ours_dump_pages_equal_fill_time": 181,
+   "ours_dump_sha256_equal": true,
+   "ours_listed": true,
+   "ours_recovered": 181,
+   "pages": 181,
+   "size": 739256,
+   "stock_maps_dump_pages_equal_fill_time": 0,
+   "stock_maps_dump_sha256_equal": false,
+   "stock_pagecache_files_lists_it": true,
+   "truth_in_swap": 181
+  }
+ },
+ "pages_ours_equal_fill_time": 490,
+ "pages_staged": 490,
+ "pages_stock_equal_fill_time": 0,
+ "sample": "F-fedora44",
+ "slots": {
+  "blob": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 128
+   },
+   "owner_file_page_exact": 128,
+   "slot_sha256_equal_fill_time": 128,
+   "swapped": 128
+  },
+  "buffer_memfd_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 768
+   },
+   "owner_pid_va_exact": 768,
+   "slot_sha256_equal_fill_time": 768,
+   "swapped": 768
+  },
+  "buffer_shm_deleted_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 768
+   },
+   "owner_pid_va_exact": 768,
+   "slot_sha256_equal_fill_time": 768,
+   "swapped": 768
+  },
+  "memcg_swap_current_truth": "21422080",
+  "memfd_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 181
+   },
+   "owner_file_page_exact": 181,
+   "slot_sha256_equal_fill_time": 181,
+   "swapped": 181
+  },
+  "owner_kinds_all_slots": {
+   "process": 30987,
+   "shmem file": 3659,
+   "swap cache only": 2,
+   "swap header": 1
+  },
+  "shm_deleted_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 181
+   },
+   "owner_file_page_exact": 181,
+   "slot_sha256_equal_fill_time": 181,
+   "swapped": 181
+  },
+  "slots_with_cgroup_zfl_stager": 5181,
+  "slots_x_4096_vs_swap_current": [
+   21221376,
+   21422080
+  ]
+ },
+ "yara_buffers": {
+  "memfd_elf": {
+   "buffer_pages_swapped": 768,
+   "stock_vmayarascan_hits": {},
+   "vmayarascan_with_layer_hits": {
+    "$banner": 1,
+    "$c2": 768,
+    "$key": 769
+   }
+  },
+  "shm_deleted_elf": {
+   "buffer_pages_swapped": 768,
+   "stock_vmayarascan_hits": {},
+   "vmayarascan_with_layer_hits": {
+    "$banner": 1,
+    "$c2": 768,
+    "$key": 769
+   }
+  }
+ },
+ "yara_shmem_files": {
+  "blob": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 160
+   },
+   "hits": {
+    "$c2": 16,
+    "$key": 16,
+    "$magic": 128
+   },
+   "pages_hit": 128,
+   "truth_yara_pages_in_swap": 16
+  },
+  "memfd_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 3
+   },
+   "hits": {
+    "$banner": 1,
+    "$c2": 1,
+    "$key": 1
+   },
+   "pages_hit": 1,
+   "truth_yara_pages_in_swap": 1
+  },
+  "shm_deleted_elf": {
+   "cgroups": {
+    "/system.slice/zfl-stager.service": 3
+   },
+   "hits": {
+    "$banner": 1,
+    "$c2": 1,
+    "$key": 1
+   },
+   "pages_hit": 1,
+   "truth_yara_pages_in_swap": 1
+  }
+ },
+ "zram_defaults": {
+  "backing_dev": "none",
+  "comp_algorithm": "lzo-rle",
+  "recomp_algorithm": "",
+  "zram_size": "min(ram, 8192)"
+ }
+}
