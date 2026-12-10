@@ -73,6 +73,7 @@ def run(job):
     vol, symbols, work, sample, image, plugin, mode = job
     name = f"{sample}__{plugin}__{mode}"
     cache = os.path.join(work, "cache", name)
+    os.makedirs(cache, exist_ok=True)  # vol fails on a --cache-path that does not exist
     cmd = [vol, "-q", "--cache-path", cache, "-p", PLUGINS, "-s", symbols, "-f", image]
     if mode == "off":
         cmd.append("--zram-disable")

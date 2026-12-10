@@ -40,6 +40,7 @@ class Runner:
     def __init__(self, vol, symbols, image, workdir):
         self.vol, self.symbols, self.image, self.workdir = vol, symbols, image, workdir
         self.cache = os.path.join(workdir, "cache")
+        os.makedirs(self.cache, exist_ok=True)  # vol fails on a --cache-path that does not exist
         self.runs = []
 
     def run(self, name, plugin, *args, layer=True, renderer="json", outdir=None):

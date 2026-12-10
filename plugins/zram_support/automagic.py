@@ -169,4 +169,24 @@ class LinuxZramSwap(interfaces.automagic.AutomagicInterface):
                 except Exception as excp:  # never break the plugin run: report and keep stock
                     vollog.warning(f"zram layer not installed on {layer_name}: {excp}")
                     vollog.debug("zram install failure", exc_info=True)
+        if done:
+            reset_type_cache(context)
         return None
+
+
+def reset_type_cache(context: interfaces.context.ContextInterface) -> None:
+    """Forgets every type the symbol space has resolved, as if this automagic had not run.
+
+    Reading ``swap_info[]`` and ``struct zram`` resolves those types and everything they reach
+    (files, block devices, namespaces, ``net_device``...), and the symbol space keeps resolved
+    templates for good. Plugins that set their own object classes later, such as ``linux.ip``
+    with ``NetSymbols.apply``, would then get plain structures (``net_device`` without
+    ``get_mac_address``). ``SymbolSpace.remove`` clears the cache; the tables are put back in
+    their original order.
+    """
+    space = context.symbol_space
+    tables = [space[name] for name in space]
+    for table in tables:
+        space.remove(table.name)
+    for table in tables:
+        space.append(table)

@@ -10,6 +10,7 @@ VOL=$1; SYMBOLS=$2; D=$3; A=$4; RULE=$5; OUT=$6; OLD=${7:-}
 NEW=$(cd "$(dirname "$0")/../plugins" && pwd)
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 CACHE=$WORK/cache   # private cache: concurrent runs sharing one fail with "database is locked"
+mkdir -p "$CACHE"   # vol fails on a --cache-path that does not exist
 variants="stock new"; [ -n "$OLD" ] && variants="stock old new"
 printf "plugin\tvariant\tseconds\treturncode\n" > "$OUT"
 t() { # label variant args...

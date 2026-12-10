@@ -307,3 +307,25 @@ def test_saved_configuration_reloads():
     assert isinstance(swap, layers.ZramSwapLayer)
     proc = process_layer(fresh, rebuilt.name, pml4)
     assert hashlib.sha256(proc.read(BASE, 4096)).hexdigest() == expected[1][1]
+
+
+def test_automagic_leaves_no_resolved_types_behind():
+    """A type class set by a plugin after the automagic ran must still apply (linux.ip does this)."""
+    from volatility3.framework import objects
+
+    class Marked(objects.StructType):
+        pass
+
+    context, layer_name, table, _, _, _ = build("6.8")
+    requirement = requirements.ModuleRequirement(name="kernel", architectures=["Intel64"])
+    context.config["plugins.Test.kernel.layer_name"] = layer_name
+    context.config["plugins.Test.kernel.symbol_table_name"] = table
+    order = list(context.symbol_space)
+    magic = automagic.LinuxZramSwap(context, "automagic.LinuxZramSwap")
+    magic(context, "plugins.Test", requirement)
+    assert type(context.layers[layer_name]) is layers.LinuxZramIntel32e
+    assert list(context.symbol_space) == order
+    # swap_info_struct was resolved while finding the swap areas.
+    context.symbol_space[table].set_type_class("swap_info_struct", Marked)
+    template = context.symbol_space.get_type(table + "!swap_info_struct")
+    assert template.vol.object_class is Marked
