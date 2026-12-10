@@ -11,12 +11,13 @@ A zram slot (``zram->table[index]``, index = swap offset) is decoded as in
   removed (commit b4444a849f18).
 * ``ZRAM_WB``: the page was written back to the backing device; it is not in memory.
 * ``handle == 0``: nothing stored (never written, or freed).
-* stored size ``== PAGE_SIZE``: kept uncompressed (``ZRAM_HUGE``); copied as is.
+* stored size ``== PAGE_SIZE``: kept uncompressed; copied as is. As in ``zram_read_from_zspool``
+  the size alone decides; ``ZRAM_HUGE`` is reported but does not make a slot huge.
 * otherwise: compressed with ``comp_algs[priority]`` (6.2+, priority from the
   ``ZRAM_COMP_PRIORITY_BIT1/2`` flags) or ``compressor`` (older kernels).
 
 The stored size is ``flags & ((1 << ZRAM_FLAG_SHIFT) - 1)``. ``ZRAM_FLAG_SHIFT`` is the value of
-the first member of ``enum zram_pageflags`` (24 on 5.15, ``PAGE_SHIFT + 1`` = 13 from 6.0), so it
+the first member of ``enum zram_pageflags`` (24 on 5.15, ``PAGE_SHIFT + 1`` = 13 from 6.1), so it
 is read from the ISF together with every flag bit; nothing about the flag layout is hard-coded.
 """
 
@@ -232,7 +233,7 @@ class ZramDevice:
             state = STATE_WRITTEN_BACK
         elif not handle:
             state = STATE_EMPTY
-        elif size == kernel.PAGE_SIZE or self.has_flag(flags, "ZRAM_HUGE"):
+        elif size == kernel.PAGE_SIZE:
             state = STATE_HUGE
         else:
             state = STATE_COMPRESSED

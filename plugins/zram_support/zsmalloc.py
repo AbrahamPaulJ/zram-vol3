@@ -234,7 +234,7 @@ class ZsPool:
                 failures.append(f"{encoding.name}: {excp}")
                 continue
             if self._encodings[0] is not encoding:
-                vollog.debug(f"zsmalloc obj encoding {encoding.name} matched; preferring it")
+                vollog.debug("zsmalloc obj encoding %s matched; preferring it", encoding.name)
                 self._encodings.remove(encoding)
                 self._encodings.insert(0, encoding)
             return result

@@ -248,7 +248,7 @@ class ShmemReader:
                             self._canonical((node - self._swaplist + self._vfs_inode) & self._mask)
                         )
                 except exceptions.InvalidAddressException as excp:
-                    vollog.debug(f"shmem_swaplist unreadable: {excp}")
+                    vollog.debug("shmem_swaplist unreadable: %s", excp)
             self._swaplist_inodes = found
         return self._swaplist_inodes
 

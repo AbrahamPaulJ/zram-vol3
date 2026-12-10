@@ -231,7 +231,7 @@ class SwapCache:
             from . import discovery
 
             info = None
-            if 0 <= swap_type < discovery.MAX_SWAPFILES:
+            if 0 <= swap_type < discovery.MAX_SWAPFILES_BOUND:
                 try:
                     address = self._pointer(
                         self._module.get_absolute_symbol_address("swap_info")

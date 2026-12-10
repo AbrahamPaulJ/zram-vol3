@@ -80,7 +80,7 @@ def test_version_falls_back_to_banner_then_structure():
     m.extra_types["list_head"] = {"kind": "struct", "size": 16, "fields": {}}
     context, layer_name, table = m.build()
     module = context.module(table, layer_name, offset=0)
-    assert kernel.module_version(module, None) == (6, 1)
+    assert kernel.module_version(module, None) == (6, 3)
 
 
 def _swap_layer(context, layer_name):

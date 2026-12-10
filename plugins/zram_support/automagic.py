@@ -102,8 +102,9 @@ def install(
     context.layers.del_layer(layer_name)
     context.add_layer(replacement(context, config_path, layer_name, metadata=metadata))
     vollog.info(
-        f"zram: swap type(s) {installed} of {layer_name} now read from zram "
-        f"(use --zram-disable for the stock view)"
+        "zram: swap type(s) %s of %s now read from zram (use --zram-disable for the stock view)",
+        installed,
+        layer_name,
     )
     return installed
 
@@ -167,7 +168,7 @@ class LinuxZramSwap(interfaces.automagic.AutomagicInterface):
                 try:
                     install(context, layer_name, table, offset or 0)
                 except Exception as excp:  # never break the plugin run: report and keep stock
-                    vollog.warning(f"zram layer not installed on {layer_name}: {excp}")
+                    vollog.warning("zram layer not installed on %s: %s", layer_name, excp)
                     vollog.debug("zram install failure", exc_info=True)
         if done:
             reset_type_cache(context)

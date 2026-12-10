@@ -18,8 +18,9 @@ from volatility3.framework.objects import utility
 vollog = logging.getLogger(__name__)
 
 _NAME_MAX = 256
-# MAX_SWAPFILES is 1 << MAX_SWAPFILES_SHIFT (5) minus the special swap types, so always below 32.
-MAX_SWAPFILES = 32
+# An upper bound on swap types, not the kernel's MAX_SWAPFILES: that is 1 << MAX_SWAPFILES_SHIFT (5)
+# minus the special swap types (device, migration, hwpoison, marker), so always below 32.
+MAX_SWAPFILES_BOUND = 1 << 5
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,7 +62,7 @@ def swap_info_pointer(module: interfaces.context.ModuleInterface, swap_type: int
     The array is indexed by hand: dwarf2json takes the symbol's type from the first declaration
     it meets, and on Ubuntu 7.0 and Debian 6.1 that is ``extern struct swap_info_struct
     *swap_info[]`` (count 0), so the ISF array length cannot bound the loop. ``nr_swapfiles``
-    (capped at :data:`MAX_SWAPFILES`) does.
+    (capped at :data:`MAX_SWAPFILES_BOUND`) does.
     """
     address = module.get_absolute_symbol_address("swap_info") + swap_type * 8
     return module.object(
@@ -77,7 +78,7 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
     if not (module.has_symbol("swap_info") and module.has_symbol("nr_swapfiles")):
         vollog.info("Kernel symbols have no swap_info / nr_swapfiles: swap areas not listed")
         return
-    count = min(int(module.object_from_symbol("nr_swapfiles")), MAX_SWAPFILES)
+    count = min(int(module.object_from_symbol("nr_swapfiles")), MAX_SWAPFILES_BOUND)
     has_zram_types = module.has_type("zram")
     canonical = module.context.layers[module.layer_name].canonicalize
     for swap_type in range(count):
@@ -110,7 +111,7 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
                 zram_address=zram_address,
             )
         except exceptions.InvalidAddressException as excp:
-            vollog.debug(f"swap_info[{swap_type}] unreadable: {excp}")
+            vollog.debug("swap_info[%d] unreadable: %s", swap_type, excp)
 
 
 def zram_devices(

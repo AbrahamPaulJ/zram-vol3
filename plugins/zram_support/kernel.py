@@ -27,7 +27,9 @@ that header matches.
 
 import dataclasses
 import re
-from typing import List, Optional, Tuple
+from typing import List, Optional, Tuple, Union
+
+from volatility3.framework import exceptions, interfaces
 
 PAGE_SHIFT = 12
 PAGE_SIZE = 1 << PAGE_SHIFT
@@ -93,7 +95,7 @@ ENCODINGS = (OBJ_V1, OBJ_V2, OBJ_V3, OBJ_V1_46, OBJ_V2_46, OBJ_V3_46)
 _VERSION_RE = re.compile(rb"Linux version (\d+)\.(\d+)")
 
 
-def kernel_version(banner) -> Optional[Tuple[int, int]]:
+def kernel_version(banner: Union[str, bytes, None]) -> Optional[Tuple[int, int]]:
     """(major, minor) from a ``linux_banner`` string, if it parses."""
     if banner is None:
         return None
@@ -105,35 +107,37 @@ def kernel_version(banner) -> Optional[Tuple[int, int]]:
     return int(match.group(1)), int(match.group(2))
 
 
-def isf_banner(module) -> Optional[bytes]:
+def isf_banner(module: interfaces.context.ModuleInterface) -> Optional[bytes]:
     """``linux_banner`` as stored in the ISF itself (dwarf2json keeps it as ``constant_data``)."""
+    if not module.has_symbol("linux_banner"):
+        return None
     try:
-        if not module.has_symbol("linux_banner"):
-            return None
         return module.get_symbol("linux_banner").constant_data
-    except Exception:
+    except exceptions.SymbolError:
         return None
 
 
-def structural_version(module) -> Optional[Tuple[int, int]]:
-    """A lower bound on the kernel version from the ISF's types alone (no banner).
+def structural_version(module: interfaces.context.ModuleInterface) -> Optional[Tuple[int, int]]:
+    """A version estimate from the ISF's types alone, used only to order the ``obj`` encodings.
 
-    Only used when the ISF carries no banner. Each test is a type that a known release added:
-    ``struct zpdesc`` (6.14) and the 12 zsmalloc fullness groups (``size_class.fullness_list``,
-    6.2; 4 groups before).
+    Only used when the ISF carries no banner. ``struct zpdesc`` means 6.14 or later; otherwise
+    the zsmalloc fullness lists separate 6.4 and later (``size_class.fullness_list`` of
+    ``NR_FULLNESS_GROUPS``, 12) from 6.3 and earlier (``NR_ZS_FULLNESS``, 4), answered as (6, 4)
+    and (6, 3). All of these put V1 first, and the object header check decides in the end.
     """
-    try:
-        if module.has_type("zpdesc"):
-            return (6, 14)
-        if module.has_type("size_class"):
-            lists = module.get_type("size_class").child_template("fullness_list")
-            return (6, 2) if lists.count > 4 else (6, 1)
-    except Exception:
+    if module.has_type("zpdesc"):
+        return (6, 14)
+    if not module.has_type("size_class"):
         return None
-    return None
+    size_class = module.get_type("size_class")
+    if not size_class.has_member("fullness_list"):
+        return None
+    return (6, 4) if size_class.child_template("fullness_list").count > 4 else (6, 3)
 
 
-def module_version(module, banner=None) -> Optional[Tuple[int, int]]:
+def module_version(
+    module: interfaces.context.ModuleInterface, banner: Union[str, bytes, None] = None
+) -> Optional[Tuple[int, int]]:
     """(major, minor) of the kernel a symbol table describes, driven by the ISF.
 
     Order: the ISF's own ``linux_banner`` constant (it describes exactly the kernel whose types
@@ -172,9 +176,6 @@ def encoding_order(
     return [by_name[g + w] for w in widths for g in generations]
 
 
-def five_level_hint(module) -> Optional[bool]:
+def five_level_hint(module: interfaces.context.ModuleInterface) -> Optional[bool]:
     """CONFIG_X86_5LEVEL from the symbol table: ``__pgtable_l5_enabled`` only exists with it."""
-    try:
-        return bool(module.has_symbol("__pgtable_l5_enabled")) or None
-    except Exception:
-        return None
+    return bool(module.has_symbol("__pgtable_l5_enabled")) or None

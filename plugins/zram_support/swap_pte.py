@@ -1,7 +1,7 @@
 # This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
 # which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
 #
-"""x86_64 swap PTE decoding (Linux 4.18 to 7.x; unchanged across that range).
+"""x86_64 swap PTE decoding (Linux 4.19 to 7.x; unchanged across that range).
 
 These are preprocessor macros, so they cannot come from DWARF / the ISF. Source:
 ``arch/x86/include/asm/pgtable_64.h`` (identical at v5.15 lines 212-234 and master lines 193-215)::

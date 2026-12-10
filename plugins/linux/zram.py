@@ -142,7 +142,7 @@ class _ProcessPagesMixin:
         try:
             proc_layer = self.context.layers[task.add_process_layer()]
         except exceptions.InvalidAddressException:
-            vollog.debug(f"PID {task.pid}: no process layer")
+            vollog.debug("PID %d: no process layer", task.pid)
             return
         for vma in task.mm.get_vma_iter():
             start, end = int(vma.vm_start), int(vma.vm_end)
@@ -442,7 +442,7 @@ class _OwnerIndexMixin:
             context, module, _mount_points(context, kernel_module_name, module)
         )
         index.add_shmem(reader, reader.files())
-        vollog.info(f"slot owner index: {index.stats}")
+        vollog.info("slot owner index: %s", index.stats)
         return index, owners.SwapCgroups(module)
 
     def _owners_for(self, index, swap_layer, swap_type: int, slot: int) -> List[owners.Owner]:
@@ -469,7 +469,7 @@ def _mount_points(context, kernel_module_name: str, module) -> Dict[int, str]:
                 layer.canonicalize(superblock.vol.offset & layer.address_mask), mount_point
             )
     except exceptions.InvalidAddressException as excp:
-        vollog.debug(f"mount table walk stopped: {excp}")
+        vollog.debug("mount table walk stopped: %s", excp)
     return result
 
 
@@ -478,7 +478,7 @@ def _swap_layers(context, module) -> Dict[int, object]:
     if not isinstance(layer, layers.ZramSwapMixin):
         return {}
     result = {}
-    for swap_type in range(discovery.MAX_SWAPFILES):
+    for swap_type in range(discovery.MAX_SWAPFILES_BOUND):
         name = layer.swap_layer_for(swap_type)
         if name:
             result[swap_type] = context.layers[name]
@@ -691,7 +691,7 @@ class ShmemFiles(_ShmemMixin, interfaces.plugins.PluginInterface):
                 if handle_out is not None:
                     handle_out.write(tail)
             except exceptions.InvalidAddressException as excp:
-                vollog.debug(f"inode {shmem_file.inode:#x}: {excp}")
+                vollog.debug("inode %#x: %s", shmem_file.inode, excp)
                 counts["unreadable"] += 1
             finally:
                 if handle_out is not None:
@@ -785,7 +785,7 @@ class ShmemPages(_ShmemMixin, interfaces.plugins.PluginInterface):
                         ),
                     )
             except exceptions.InvalidAddressException as excp:
-                vollog.debug(f"inode {shmem_file.inode:#x}: {excp}")
+                vollog.debug("inode %#x: %s", shmem_file.inode, excp)
 
     def run(self):
         return renderers.TreeGrid(

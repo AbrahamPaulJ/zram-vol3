@@ -246,3 +246,24 @@ def test_raw_page_and_zspage_reads_match_object_model(era_name):
             assert huge == bool(zspage.huge)
         else:
             assert huge is None
+
+
+@pytest.mark.parametrize("era_name", ["5.15", "6.8", "7.x"])
+def test_huge_is_decided_by_size_not_flag(era_name):
+    """As in zram_read_from_zspool: a slot is stored uncompressed only when its size is PAGE_SIZE.
+    A ZRAM_HUGE flag on a smaller compressed object (recompression can leave one) is decompressed."""
+    era = synthetic.ERAS[era_name]
+    m = synthetic.Machine(era)
+    z = synthetic.ZramBuilder(m)
+    populate(z)
+    text, text_sha = vector("kernel-lzo-rle", "text0")
+    placed = z.store_object(7, text, synthetic.class_for(len(text)), 1, 1)
+    z.entry(7, placed["handle"], len(text) | z.flag("ZRAM_HUGE"))
+    context, layer, table = m.build()
+    module = context.module(table, layer, offset=0)
+    device = zram.ZramDevice(
+        context, module, z.zram, "memory", zram.vmemmap_start(module), kernel.encoding_order(era.version)
+    )
+    assert device.slot(7).state == zram.STATE_COMPRESSED
+    assert device.slot(7).algorithm is not None
+    assert hashlib.sha256(device.read_slot(7).data).hexdigest() == text_sha

@@ -152,7 +152,7 @@ class SwapCgroups:
                         continue
                     self._memcgs[entry.index + base] = self._canonical(entry.value & self._mask)
             except exceptions.InvalidAddressException as excp:
-                vollog.debug(f"memcg id map unreadable: {excp}")
+                vollog.debug("memcg id map unreadable: %s", excp)
         return self._memcgs
 
     def path(self, memcg_id: Optional[int]) -> Optional[str]:
@@ -173,7 +173,7 @@ class SwapCgroups:
             if hasattr(recorded, "has_member") and recorded.has_member("id"):
                 recorded = recorded.id
             if int(recorded) != memcg_id:
-                vollog.debug(f"memcg id {memcg_id}: struct says {int(recorded)}")
+                vollog.debug("memcg id %d: struct says %d", memcg_id, int(recorded))
                 return None
             node = memcg.css.cgroup.dereference().kn
             parts = []
@@ -275,4 +275,4 @@ class SlotOwnerIndex:
                     )
                     self.stats["shmem slots"] += 1
             except exceptions.InvalidAddressException as excp:
-                vollog.debug(f"inode {shmem_file.inode:#x}: XArray unreadable: {excp}")
+                vollog.debug("inode %#x: XArray unreadable: %s", shmem_file.inode, excp)
