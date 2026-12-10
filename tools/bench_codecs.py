@@ -3,7 +3,8 @@
 #
 """Measures decompression speed in 4 KiB pages per second for each decoder.
 
-Uses the page-sized streams in tests/vectors/codec_vectors.json.xz (48 pages of mixed kinds:
+Per page it keeps the fastest of repeated decodes (the PC is shared with VMs and other jobs), and
+reports pages / sum of those times. Uses the page-sized streams in tests/vectors/codec_vectors.json.xz (48 pages of mixed kinds:
 text, heap-like, sparse, zero runs, patterns, random). Prints one line per decoder.
 
 Usage: python tools/bench_codecs.py [--seconds 2]
@@ -44,7 +45,7 @@ def main() -> None:
             out.append(base64.b64decode(stream))
         return out
 
-    typical = ("text", "heap", "halfzero", "zerotail", "sparse")
+    typical = ("text", "heap")
     cases = [
         (
             "lzo-rle (pure Python), all kinds",
@@ -52,7 +53,7 @@ def main() -> None:
             streams("kernel-lzo-rle"),
         ),
         (
-            "lzo-rle (pure Python), text/heap/sparse",
+            "lzo-rle (pure Python), text and heap pages",
             lambda s: lzo.decompress(s),
             streams("kernel-lzo-rle", typical),
         ),
@@ -77,13 +78,16 @@ def main() -> None:
         if codecs.backend("zstd") is None and name.startswith("zstd"):
             print(f"{name:45s} unavailable")
             continue
-        count = 0
-        start = time.perf_counter()
-        while time.perf_counter() - start < args.seconds:
-            for s in data:
+        # Per page, the best of many decodes (the PC is shared, so the fastest run is the least
+        # disturbed); the rate is pages / sum of the per-page best times.
+        best = [float("inf")] * len(data)
+        deadline = time.perf_counter() + args.seconds
+        while time.perf_counter() < deadline or best[-1] == float("inf"):
+            for i, s in enumerate(data):
+                begin = time.perf_counter()
                 func(s)
-            count += len(data)
-        elapsed = time.perf_counter() - start
+                best[i] = min(best[i], time.perf_counter() - begin)
+        count, elapsed = len(data), sum(best)
         print(f"{name:45s} {count / elapsed:10.0f} pages/s")
 
 

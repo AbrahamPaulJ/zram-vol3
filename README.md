@@ -29,21 +29,32 @@ time, and `/proc/PID/pagemap` read right before the dump.
 
 | Check | Result |
 |---|---|
-| Marker pages verified by SHA-256 (`tools/check_truth.py`) | **16,384 / 16,384** (9,955 swapped to zram: 4,977 compressed, 2,489 same-filled, 2,489 huge; 6,429 resident) |
+| Marker pages verified by SHA-256 (`tools/check_truth.py`) | **16,384 / 16,384**, in three runs (9,955 swapped to zram: 4,977 compressed, 2,489 same-filled, 2,489 huge; 6,429 resident) |
 | Swap entry decoded from each PTE equals pagemap (type, offset) | 9,955 / 9,955 |
-| Swapped pages read through the process layer | 524 pages/s, including the page walk (WSL, Python 3.12) |
+| zsmalloc objects behind those pages | 7,466, all matched encoding V1 (as predicted for 6.8); 161 of them span two pages |
+| Swapped pages read through the process layer | 442 to 609 pages/s over three runs, page walk included (WSL, Python 3.12) |
+| `linux.zram.Devices` against the guest's `mm_stat` | same-filled 2,505, huge 2,489, compressed bytes 14,069,802, pool 3,790 pages (15,523,840 bytes): all equal |
+| `linux.zram.Coverage --pid 7595` | 12,288 of 12,288 swapped pages recovered (100%) |
+| `linux.vmaregexscan.VmaRegExScan --pid 7595 --pattern 'ZRAMGT\|zram-smoke-6.8\|'` (an unmodified core plugin) | 4,823 hits stock (`--zram-disable`), **12,291 hits** with the layer: +7,468, of which 7,466 are the swapped marker pages that carry the header |
 
-### Decompression speed (4 KiB pages/s, Windows, Python 3.11, `tools/bench_codecs.py`)
+### Decompression speed
+
+`tools/bench_codecs.py`, Windows, Python 3.11, per page the fastest of repeated decodes (the PC is
+shared with a VM, so absolute numbers move by up to 2x between runs; read them as orders of magnitude).
 
 | Decoder | pages/s |
 |---|---|
-| lzo-rle, pure Python, mixed pages | 3,204 |
-| lzo-rle, pure Python, text / heap / sparse pages | 1,053 |
-| lzo, pure Python | 1,351 |
-| lz4, pure Python | 1,627 |
-| lz4 package | 84,107 |
-| zstandard package | 30,158 |
-| zlib (deflate) | 13,670 |
+| lzo-rle, pure Python, all 48 test pages | 6,361 |
+| lzo-rle, pure Python, text and heap pages only | 1,352 |
+| lzo, pure Python | 3,171 |
+| lz4, pure Python fallback | 2,339 |
+| lz4 package | 123,046 |
+| zstandard package | 49,434 |
+| zlib (deflate) | 23,228 |
+
+The pure-Python LZO decoder was made 1.5x faster by dropping per-byte bounds-check calls (bounds still
+enforced: an index past the end raises, and every slice is checked); measured interleaved in one
+process against the previous version (3,056 to 4,623 pages/s on all pages).
 
 ## Still needs a real image
 
@@ -65,7 +76,11 @@ The ISF must include zram.ko's types (zram is a module):
 
 ## Tests
 
-`python -m pytest` (no image needed). `ruff check` and `ruff format --check` are clean.
+`python -m pytest` (no image needed): 658 tests, about 19 s. They cover the codecs (581 vectors from
+real compressors), swap PTEs, six synthetic kernel eras (5.15, 6.1, 6.8, 6.12, 6.18, 7.x: flag layouts,
+table entry layouts, obj encodings, spanning / huge / same-filled / written-back slots), the layers and
+the automagic on a synthetic kernel with real page tables, and raw values taken from the real 6.8
+image. `ruff check` and `ruff format --check` are clean.
 
 ## Prior work
 

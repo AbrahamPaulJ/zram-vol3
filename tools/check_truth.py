@@ -145,6 +145,8 @@ def main() -> None:
         sys.exit("process layer is not LinuxZramIntel32e: zram layers were not installed")
 
     fixture = []
+    encodings = collections.Counter()
+    spanning = collections.Counter()
     per_kind = collections.Counter()
     results = collections.defaultdict(collections.Counter)
     slot_states = collections.Counter()
@@ -167,6 +169,11 @@ def main() -> None:
             swap_layer = context.layers[proc_layer.swap_layer_for(entry[0])]
             slot = swap_layer.device.slot(entry[1])
             slot_states[(kind, slot.state)] += 1
+            if slot.state in ("compressed", "huge"):
+                stored = swap_layer.device.pool.read(slot.handle, slot.size)
+                encodings[stored.encoding] += 1
+                if stored.next_pfn is not None:
+                    spanning[kind] += 1
             if args.fixture and per_kind[kind] < 3:
                 per_kind[kind] += 1
                 fixture.append(evidence(proc_layer, swap_layer.device, vaddr, page, slot))
@@ -198,6 +205,8 @@ def main() -> None:
         print(f"{key:18s} {counter['total']:6d} {counter['verified']:8d} {other or ''}")
     print(f"all pages: {verified}/{total} verified")
     print("zram slot state per kind:", dict(slot_states))
+    print("zsmalloc obj encodings matched:", dict(encodings))
+    print("objects spanning two pages, per kind:", dict(spanning))
     if swapped_reads:
         print(
             f"swapped page reads: {swapped_reads} in {swapped_seconds:.1f} s = "
@@ -214,6 +223,8 @@ def main() -> None:
                 {
                     "results": {k: dict(v) for k, v in results.items()},
                     "slot_states": {f"{k[0]}/{k[1]}": v for k, v in slot_states.items()},
+                    "encodings": dict(encodings),
+                    "spanning": dict(spanning),
                     "failures": failures,
                     "swapped_pages_per_second": swapped_reads / swapped_seconds
                     if swapped_seconds
