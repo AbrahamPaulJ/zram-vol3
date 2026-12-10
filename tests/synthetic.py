@@ -246,6 +246,24 @@ def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: i
             },
         },
         "file": {"kind": "struct", "size": 8, "fields": {}},
+        "address_space": {
+            "kind": "struct",
+            "size": 192,
+            "fields": {"i_pages": _field(8, _struct("xarray"))},
+        },
+        "xarray": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"xa_head": _field(8, _ptr(_base("void")))},
+        },
+        "xa_node": {
+            "kind": "struct",
+            "size": 576,
+            "fields": {
+                "shift": _field(0, _base("unsigned char")),
+                "slots": _field(40, _array(64, _ptr(_base("void")))),
+            },
+        },
     }
     zram_fields = {
         "table": _field(0, _ptr(_struct("zram_table_entry"))),
@@ -646,3 +664,32 @@ def add_swap_areas(m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True)
     m.symbols["nr_swapfiles"] = (count, _base("unsigned int"))
     m.symbols["vmemmap_base"] = (vmemmap, UL)
     return areas
+
+
+def add_swap_cache(m: Machine, swap_type: int, pages: Dict[int, int], shadows=()) -> None:
+    """swapper_spaces[swap_type][0].i_pages holds ``pages`` {swap offset: pfn} and value entries.
+
+    The XArray has two levels (a shift-6 head node and shift-0 leaves) so the walk descends.
+    Offsets must be below 16384 (one address space).
+    """
+    spaces_table = m.kalloc(8 * 23)
+    space = m.kalloc(192)
+    m.write_u64(spaces_table + 8 * swap_type, space)
+    top = m.kalloc(576)
+    m.write(top, bytes([6]))
+    leaves = {}
+    entries = {offset: m.page_struct(pfn) for offset, pfn in pages.items()}
+    entries.update({offset: (offset << 1) | 1 for offset in shadows})
+    for offset, value in entries.items():
+        chunk = offset >> 6
+        if chunk not in leaves:
+            leaf = m.kalloc(576)
+            m.write(leaf, bytes([0]))
+            m.write_u64(top + 40 + 8 * chunk, leaf + 2)
+            leaves[chunk] = leaf
+        m.write_u64(leaves[chunk] + 40 + 8 * (offset & 63), value)
+        if value & 1 == 0:
+            # folio->swap (page->private): the generic swp_entry_t of the folio's first page.
+            m.write_u64(value + 40, (swap_type << 58) | offset)
+    m.write_u64(space + 8 + 8, top + 2)
+    m.symbols["swapper_spaces"] = (spaces_table, _array(0, _ptr(_struct("address_space"))))

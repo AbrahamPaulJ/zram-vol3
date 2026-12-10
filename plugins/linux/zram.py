@@ -186,7 +186,24 @@ class Pages(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
             else:
                 state = "disk swap"
             return (state,) + tuple(absent() for _ in range(7)) + (renderers.NotApplicableValue(),)
-        device = self.context.layers[swap_name].device
+        swap_layer = self.context.layers[swap_name]
+        cached_pfn = swap_layer.swap_cache_pfn(swap_offset)
+        if cached_pfn is not None:
+            # The swap cache copy is the current one (checked before zram, like the kernel).
+            data = swap_layer.page(swap_offset)
+            file_output = self._dump(data, pid, address, swap_type, swap_offset)
+            return (
+                "swap cache",
+                absent(),
+                absent(),
+                absent(),
+                format_hints.Hex(cached_pfn),
+                absent(),
+                absent(),
+                hashlib.sha256(data).hexdigest(),
+                file_output,
+            )
+        device = swap_layer.device
         slot = device.slot(swap_offset)
         algorithm = _absent(slot.algorithm, absent)
         size = (
@@ -211,13 +228,16 @@ class Pages(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
         index = evidence.index if evidence else absent()
         encoding = evidence.encoding if evidence else absent()
         digest = hashlib.sha256(page.data).hexdigest()
-        file_output = renderers.NotApplicableValue()
-        if self.config.get("dump", False):
-            file_name = f"pid.{pid}.{address:#x}.zram{swap_type}.{swap_offset}.page"
-            with self.open(file_name) as handle_out:
-                handle_out.write(page.data)
-            file_output = file_name
+        file_output = self._dump(page.data, pid, address, swap_type, swap_offset)
         return (slot.state, algorithm, size, handle, pfn, index, encoding, digest, file_output)
+
+    def _dump(self, data: bytes, pid: int, address: int, swap_type: int, swap_offset: int):
+        if not self.config.get("dump", False):
+            return renderers.NotApplicableValue()
+        file_name = f"pid.{pid}.{address:#x}.zram{swap_type}.{swap_offset}.page"
+        with self.open(file_name) as handle_out:
+            handle_out.write(data)
+        return file_name
 
     def run(self):
         return renderers.TreeGrid(
@@ -242,7 +262,7 @@ class Pages(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
 
 
 class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
-    """Per process: how many non-resident pages the zram layer makes readable."""
+    """Per process: how many swapped-out pages the zram layer makes readable (zram or swap cache)."""
 
     _required_framework_version = (2, 28, 0)
     _version = (1, 0, 0)
@@ -268,6 +288,7 @@ class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
                     "huge",
                     "compressed",
                     "unreadable",
+                    "swap cache",
                     "disk",
                     "special",
                     "other",
@@ -290,8 +311,12 @@ class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
                             counts["disk"] += 1
                         continue
                     counts["swapped"] += 1
-                    device = self.context.layers[swap_name].device
-                    if device.is_readable(swap_offset):
+                    swap_layer = self.context.layers[swap_name]
+                    device = swap_layer.device
+                    if swap_layer.swap_cache_pfn(swap_offset) is not None:
+                        counts["zram"] += 1
+                        counts["swap cache"] += 1
+                    elif device.is_readable(swap_offset):
                         counts["zram"] += 1
                         state = device.slot(swap_offset).state
                         key = {
@@ -317,6 +342,7 @@ class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
                     counts["compressed"],
                     counts["same"],
                     counts["huge"],
+                    counts["swap cache"],
                     counts["unreadable"],
                     counts["disk"],
                     counts["special"],
@@ -332,10 +358,11 @@ class Coverage(_ProcessPagesMixin, interfaces.plugins.PluginInterface):
                 ("Comm", str),
                 ("Resident", int),
                 ("Swapped", int),
-                ("Recovered from zram", int),
+                ("Recovered", int),
                 ("Compressed", int),
                 ("Same-filled", int),
                 ("Huge", int),
+                ("In swap cache", int),
                 ("zram unreadable", int),
                 ("Disk swap", int),
                 ("Special swap entries", int),

@@ -146,6 +146,8 @@ def main() -> None:
 
     fixture = []
     encodings = collections.Counter()
+    in_swap_cache = collections.Counter()
+    by_device = collections.defaultdict(collections.Counter)
     spanning = collections.Counter()
     per_kind = collections.Counter()
     results = collections.defaultdict(collections.Counter)
@@ -169,6 +171,9 @@ def main() -> None:
             swap_layer = context.layers[proc_layer.swap_layer_for(entry[0])]
             slot = swap_layer.device.slot(entry[1])
             slot_states[(kind, slot.state)] += 1
+            device_key = f"type {entry[0]} ({swap_layer.device.algorithms[0]})"
+            if swap_layer.swap_cache_pfn(entry[1]) is not None:
+                in_swap_cache[kind] += 1
             if slot.state in ("compressed", "huge"):
                 stored = swap_layer.device.pool.read(slot.handle, slot.size)
                 encodings[stored.encoding] += 1
@@ -188,8 +193,12 @@ def main() -> None:
             if state == "swapped":
                 swapped_seconds += time.perf_counter() - t0
                 swapped_reads += 1
+        if state == "swapped":
+            by_device[device_key]["total"] += 1
         if hashlib.sha256(data).hexdigest() == page["sha256"]:
             results[key]["verified"] += 1
+            if state == "swapped":
+                by_device[device_key]["verified"] += 1
         else:
             results[key]["hash mismatch"] += 1
             failures.append((page["i"], kind, "sha256 mismatch"))
@@ -207,6 +216,10 @@ def main() -> None:
     print("zram slot state per kind:", dict(slot_states))
     print("zsmalloc obj encodings matched:", dict(encodings))
     print("objects spanning two pages, per kind:", dict(spanning))
+    print("swapped pages found in the swap cache, per kind:", dict(in_swap_cache))
+    for device_key in sorted(by_device):
+        counter = by_device[device_key]
+        print(f"swapped pages on {device_key}: {counter['verified']}/{counter['total']} verified")
     if swapped_reads:
         print(
             f"swapped page reads: {swapped_reads} in {swapped_seconds:.1f} s = "
@@ -225,6 +238,8 @@ def main() -> None:
                     "slot_states": {f"{k[0]}/{k[1]}": v for k, v in slot_states.items()},
                     "encodings": dict(encodings),
                     "spanning": dict(spanning),
+                    "in_swap_cache": dict(in_swap_cache),
+                    "by_device": {k: dict(v) for k, v in by_device.items()},
                     "failures": failures,
                     "swapped_pages_per_second": swapped_reads / swapped_seconds
                     if swapped_seconds

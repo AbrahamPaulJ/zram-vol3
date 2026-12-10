@@ -22,7 +22,7 @@ from .test_zram_eras import populate
 BASE = 0x7F0000000000
 
 
-def build(era_name="6.8", with_zram=True, disk_swap=True):
+def build(era_name="6.8", with_zram=True, disk_swap=True, swap_cache=False):
     era = synthetic.ERAS[era_name]
     m = synthetic.Machine(era)
     z = synthetic.ZramBuilder(m) if with_zram else None
@@ -36,6 +36,11 @@ def build(era_name="6.8", with_zram=True, disk_swap=True):
         m.set_pte(pml4, BASE + i * 4096, swap_pte.encode(0, slot))
     m.set_pte(pml4, BASE + 6 * 4096, swap_pte.encode(1, 9))
     m.set_pte(pml4, BASE + 7 * 4096, swap_pte.encode(29, 1234))
+    if swap_cache:
+        # Slot 5 (written back in zram) is in the swap cache; slot 1 has only a shadow entry.
+        cached = m.alloc_pfn()
+        m.write_phys(cached, 0, b"SWAPCACH" * 512)
+        synthetic.add_swap_cache(m, 0, {5: cached}, shadows=[1])
     context, layer_name, table = m.build()
     return context, layer_name, table, pml4, expected, z
 
@@ -196,3 +201,25 @@ def test_classify(installed):
     kinds = [proc.classify(BASE + i * 4096)[0] for i in range(9)]
     assert kinds == ["resident"] + ["swap"] * 7 + ["none"]
     assert proc.classify(0x100000000000)[0] == "unmapped"
+
+
+def test_swap_cache_takes_precedence():
+    context, layer_name, table, pml4, expected, _ = build("6.8", swap_cache=True)
+    automagic.install(context, layer_name, table, 0)
+    proc = process_layer(context, layer_name, pml4)
+    swap = context.layers[proc.swap_layer_for(0)]
+    assert swap.swap_cache.available
+    assert swap.swap_cache_pfn(5) is not None
+    assert swap.swap_cache_pfn(1) is None  # shadow (value) entry: not a page
+    assert swap.swap_cache_pfn(2) is None
+    assert proc.is_valid(BASE + 5 * 4096)
+    assert proc.read(BASE + 5 * 4096, 8) == b"SWAPCACH"
+    assert hashlib.sha256(proc.read(BASE + 4096, 4096)).hexdigest() == expected[1][1]
+
+
+def test_swap_cache_absent_symbols():
+    context, layer_name, table, _, _, _ = build("6.8")
+    automagic.install(context, layer_name, table, 0)
+    swap = context.layers[context.layers[layer_name].swap_layer_for(0)]
+    assert not swap.swap_cache.available
+    assert swap.swap_cache_pfn(1) is None

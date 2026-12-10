@@ -19,7 +19,7 @@ from volatility3.framework import exceptions, interfaces
 from volatility3.framework.configuration import requirements
 from volatility3.framework.layers import intel
 
-from . import kernel, swap_pte, zram
+from . import kernel, swap_pte, swapcache, zram
 
 vollog = logging.getLogger(__name__)
 
@@ -67,6 +67,11 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
         )
         self._cache: collections.OrderedDict[int, bytes] = collections.OrderedDict()
         self._cache_pages = self.config.get("cache_pages", 4096) or 0
+        self._physical_layer = kernel_layer.config["memory_layer"]
+        self.swap_cache = swapcache.SwapCache(
+            self._module, zram.vmemmap_start(self._module), kernel_layer.canonicalize
+        )
+        self._swap_cache_pfns: Dict[int, Optional[int]] = {}
 
     @classmethod
     def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
@@ -118,7 +123,13 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
         if data is not None:
             self._cache.move_to_end(slot)
             return data
-        data = self.device.read_slot(slot).data
+        pfn = self.swap_cache_pfn(slot)
+        if pfn is not None:
+            data = self.context.layers.read(
+                self._physical_layer, pfn << kernel.PAGE_SHIFT, kernel.PAGE_SIZE
+            )
+        else:
+            data = self.device.read_slot(slot).data
         if self._cache_pages:
             self._cache[slot] = data
             if len(self._cache) > self._cache_pages:
@@ -130,7 +141,16 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
             return False
         first = offset >> kernel.PAGE_SHIFT
         last = (offset + length - 1) >> kernel.PAGE_SHIFT
-        return all(self.device.is_readable(slot) for slot in range(first, last + 1))
+        return all(
+            self.swap_cache_pfn(slot) is not None or self.device.is_readable(slot)
+            for slot in range(first, last + 1)
+        )
+
+    def swap_cache_pfn(self, slot: int) -> Optional[int]:
+        """PFN of the swap cache page for this slot, which takes precedence over zram."""
+        if slot not in self._swap_cache_pfns:
+            self._swap_cache_pfns[slot] = self.swap_cache.lookup(self.swap_type, slot)
+        return self._swap_cache_pfns[slot]
 
     def read(self, offset: int, length: int, pad: bool = False) -> bytes:
         output = bytearray()
