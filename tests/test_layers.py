@@ -188,3 +188,11 @@ def test_saved_configuration_rebuilds_layers():
     assert config["swap_layers.number_of_elements"] == 1
     assert config["swap_layers.swap_layers0.class"].endswith("ZramSwapLayer")
     assert config["swap_layers.swap_layers0.swap_type"] == 0
+
+
+def test_classify(installed):
+    context, layer_name, pml4, _, _ = installed
+    proc = process_layer(context, layer_name, pml4)
+    kinds = [proc.classify(BASE + i * 4096)[0] for i in range(9)]
+    assert kinds == ["resident"] + ["swap"] * 7 + ["none"]
+    assert proc.classify(0x100000000000)[0] == "unmapped"

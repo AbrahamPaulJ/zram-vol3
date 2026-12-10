@@ -21,7 +21,7 @@ is read from the ISF together with every flag bit; nothing about the flag layout
 
 import dataclasses
 import logging
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 from volatility3.framework import exceptions, interfaces
 from volatility3.framework.objects import utility
@@ -169,7 +169,11 @@ class ZramDevice:
     def slot(self, index: int) -> Slot:
         entry = self.table_entry(index)
         flags = int(entry.attr.flags) if self._flags_in_attr else int(entry.flags)
-        handle = int(entry.handle)
+        return self._decode(
+            index, flags, int(entry.handle), entry.member(attr=self._element_member)
+        )
+
+    def _decode(self, index: int, flags: int, handle: int, element_value) -> Slot:
         size = flags & self._size_mask
         priority = 0
         if "ZRAM_COMP_PRIORITY_BIT1" in self.flag_bits:
@@ -178,7 +182,7 @@ class ZramDevice:
         element = None
         if self.has_flag(flags, "ZRAM_SAME"):
             state = STATE_SAME
-            element = int(entry.member(attr=self._element_member))
+            element = int(element_value)
         elif self.has_flag(flags, "ZRAM_WB"):
             state = STATE_WRITTEN_BACK
         elif not handle:
@@ -190,6 +194,41 @@ class ZramDevice:
         if state != STATE_COMPRESSED:
             algorithm = None
         return Slot(index, state, flags, size, handle, element, priority, algorithm)
+
+    def _entry_layout(self) -> Tuple[Tuple[int, int], Tuple[int, int], Tuple[int, int]]:
+        """(offset, size) of handle, element and flags inside zram_table_entry, from the ISF."""
+        entry_type = self._module.get_type("zram_table_entry")
+
+        def place(template, name):
+            return template.relative_child_offset(name), template.child_template(name).size
+
+        handle = place(entry_type, "handle")
+        element = place(entry_type, self._element_member)
+        if self._flags_in_attr:
+            attr_offset = entry_type.relative_child_offset("attr")
+            attr_name = entry_type.child_template("attr").vol.type_name
+            attr_type = self._context.symbol_space.get_type(attr_name)
+            flags_offset, flags_size = place(attr_type, "flags")
+            flags = (attr_offset + flags_offset, flags_size)
+        else:
+            flags = place(entry_type, "flags")
+        return handle, element, flags
+
+    def iter_slots(self, chunk: int = 4096) -> Iterator[Slot]:
+        """Every slot, decoded from the table read in bulk (offsets and sizes from the ISF)."""
+        (h_off, h_size), (e_off, e_size), (f_off, f_size) = self._entry_layout()
+        table = int(self.zram.table)
+        layer = self._context.layers[self._module.layer_name]
+        size = self._entry_size
+        for start in range(0, self.num_slots, chunk):
+            count = min(chunk, self.num_slots - start)
+            raw = layer.read(table + start * size, count * size, pad=True)
+            for i in range(count):
+                base = i * size
+                handle = int.from_bytes(raw[base + h_off : base + h_off + h_size], "little")
+                element = int.from_bytes(raw[base + e_off : base + e_off + e_size], "little")
+                flags = int.from_bytes(raw[base + f_off : base + f_off + f_size], "little")
+                yield self._decode(start + i, flags, handle, element)
 
     def read_slot(self, index: int) -> SlotPage:
         """Produces the 4 KiB page stored in a slot, or raises :class:`ZramError`."""

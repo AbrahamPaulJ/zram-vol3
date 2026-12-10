@@ -195,3 +195,11 @@ def test_pool_rejects_bad_page_address():
     pool: ZsPool = device.pool
     with pytest.raises(Exception, match="not a struct page"):
         pool.pfn_of_page(synthetic.VMEMMAP + 3)
+
+
+@pytest.mark.parametrize("era_name", list(synthetic.ERAS))
+def test_bulk_slot_iteration_matches_object_model(era_name):
+    device, _, z = build_era(era_name)
+    bulk = list(device.iter_slots(chunk=5))
+    assert len(bulk) == z.num_slots
+    assert bulk == [device.slot(i) for i in range(z.num_slots)]

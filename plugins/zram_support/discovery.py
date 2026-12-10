@@ -86,3 +86,21 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
             )
         except exceptions.InvalidAddressException as excp:
             vollog.debug(f"swap_info[{swap_type}] unreadable: {excp}")
+
+
+def zram_devices(
+    context: interfaces.context.ContextInterface, module: interfaces.context.ModuleInterface
+):
+    """Yields (SwapArea, ZramDevice) for every zram-backed swap area."""
+    from . import kernel, zram
+
+    layer = context.layers[module.layer_name]
+    physical = layer.config["memory_layer"]
+    order = kernel.encoding_order(kernel.kernel_version(layer.config.get("kernel_banner", None)))
+    vmemmap = zram.vmemmap_start(module)
+    for area in swap_areas(module):
+        if area.is_zram:
+            yield (
+                area,
+                zram.ZramDevice(context, module, area.zram_address, physical, vmemmap, order),
+            )

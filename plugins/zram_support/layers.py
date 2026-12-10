@@ -24,6 +24,13 @@ from . import kernel, swap_pte, zram
 vollog = logging.getLogger(__name__)
 
 
+PAGE_RESIDENT = "resident"
+PAGE_SWAP = "swap"
+PAGE_NONE = "none"
+PAGE_OTHER = "other"
+PAGE_UNMAPPED = "unmapped"
+
+
 class ZramSwapLayer(interfaces.layers.DataLayerInterface):
     """One zram swap area: offset ``slot * 4096 + n`` is byte ``n`` of the page in ``slot``."""
 
@@ -197,6 +204,26 @@ class LinuxZramIntel32e(intel.LinuxIntel32e):
         if position + 1 != self._page_size_in_bits or self._page_is_valid(entry):
             return None
         return swap_pte.decode(entry)
+
+    def classify(self, offset: int) -> Tuple[str, Optional[int]]:
+        """Kind of mapping for the page at ``offset`` and its leaf entry.
+
+        Kinds: ``resident``, ``swap`` (a swap PTE), ``none`` (empty PTE), ``other``
+        (non-present, not swap) and ``unmapped`` (no page table reaches it).
+        """
+        try:
+            entry, position = self._translate_entry(offset & self.page_mask)
+        except exceptions.PagedInvalidAddressException:
+            return PAGE_UNMAPPED, None
+        if self._page_is_valid(entry):
+            return PAGE_RESIDENT, entry
+        if position + 1 != self._page_size_in_bits:
+            return PAGE_UNMAPPED, entry
+        if swap_pte.pte_none(entry):
+            return PAGE_NONE, entry
+        if swap_pte.is_swap_pte(entry):
+            return PAGE_SWAP, entry
+        return PAGE_OTHER, entry
 
     def _translate(self, offset: int) -> Tuple[int, int, str]:
         try:
