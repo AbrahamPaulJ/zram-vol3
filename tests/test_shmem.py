@@ -271,7 +271,7 @@ def swap(slot, swap_type=0):
     return xarray.make_swap_entry(swap_type, slot)
 
 
-def build_world(layout="6.8", era="6.8"):
+def build_world(layout="6.8", era="6.8", cached_slot=None):
     m = synthetic.Machine(synthetic.ERAS[era], phys_pages=1024)
     z = synthetic.ZramBuilder(m)
     expected = populate(z)
@@ -330,6 +330,14 @@ def build_world(layout="6.8", era="6.8"):
     w.on_swaplist(hidden)
 
     w.inode(sb_ext4, 2, 4096, dentry=w.dentry("ext4.txt"))
+    if cached_slot is not None:
+        cached = m.alloc_pfn()
+        m.write_phys(cached, 0, b"SWAPCACH" * 512)
+        synthetic.add_swap_cache(m, 0, {cached_slot: cached})
+        # This world's address_space has nrpages (at 88); the swap cache skips empty spaces.
+        spaces = m.symbols["swapper_spaces"][0]
+        space = int.from_bytes(m.phys[m._phys_of(spaces) : m._phys_of(spaces) + 8], "little")
+        m.write_u64(space + 88, 1)
     w.finish(sb_int)
     context, layer_name, table = m.build()
     assert automagic.install(context, layer_name, table, 0) == [0]
@@ -479,3 +487,11 @@ def test_member_offset_finds_nested_anonymous_members(world):
 
 def test_kernel_dev():
     assert shmem.kernel_dev((8 << 20) | 3) == "8:3"
+
+
+def test_swapped_page_in_the_swap_cache():
+    """A shmem page whose slot is empty in zram but held by the swap cache is read from there."""
+    _, _, reader, _, names, _ = build_world("6.8", "6.8", cached_slot=6)
+    pages = list(reader.pages(reader.describe(names["a"])))
+    assert (pages[4].swap_offset, pages[4].source) == (6, shmem.SOURCE_SWAP_CACHE)
+    assert pages[4].data == b"SWAPCACH" * 512 and pages[4].pfn is not None
