@@ -12,7 +12,6 @@ from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
 from volatility3.framework.renderers import format_hints
-from volatility3.framework.symbols import linux
 from volatility3.plugins.linux import mountinfo, pslist
 from volatility3.plugins.zram_support import kernel, layers, owners, shmem, swap_pte
 from volatility3.plugins.zram_support import zram as zram_support
@@ -599,10 +598,6 @@ class Slots(interfaces.plugins.PluginInterface):
 def _shmem_requirements() -> List[interfaces.configuration.RequirementInterface]:
     return _kernel_requirements() + [
         _mountinfo_requirement(),
-        # shmem.holders reads fd tables with LinuxUtilities.files_descriptors_for_process.
-        requirements.VersionRequirement(
-            name="linuxutils", component=linux.LinuxUtilities, version=(2, 0, 0)
-        ),
         # The three selections below are applied before any page of a file is read, so each
         # skips the XArray walk, decompression and (with --dump) the file writes of every other
         # file; --filters would only hide rows after all of that work.

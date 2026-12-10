@@ -30,9 +30,8 @@ import logging
 import stat
 from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
-from volatility3.framework import exceptions, interfaces
+from volatility3.framework import constants, exceptions, interfaces
 from volatility3.framework.objects import templates, utility
-from volatility3.framework.symbols import linux
 
 from . import kernel, xarray, zram
 
@@ -57,6 +56,8 @@ _NAME_MAX = 256
 # swaplist) longer than 2**20 entries.
 _MAX_DEPTH = 64
 _MAX_LIST = 1 << 20
+# The fd table size bound LinuxUtilities.files_descriptors_for_process applies (corruption check).
+_MAX_FDS = 500000
 # include/linux/kdev_t.h: MINORBITS 20, MINORMASK (1 << MINORBITS) - 1.
 MINORBITS = 20
 
@@ -510,8 +511,10 @@ def holders(
 ) -> Dict[int, Set[int]]:
     """Inode address -> PIDs that hold the inode open (fd table) or mapped (VMA ``vm_file``).
 
-    Open files come from ``LinuxUtilities.files_descriptors_for_process`` (callers require
-    ``LinuxUtilities`` 2.x).
+    Open files come from the ``files_struct`` extension's ``get_fds`` and ``get_max_fds``, with
+    the corruption bound ``LinuxUtilities.files_descriptors_for_process`` uses. That helper itself
+    is not called: it also builds every descriptor's path, which only the inode is needed of, and
+    that tripled the time of the shmem plugins on the probe images.
     """
     module = context.modules[module_name]
     layer = context.layers[module.layer_name]
@@ -529,13 +532,19 @@ def holders(
         if inode:
             result.setdefault(canonical(inode & mask), set()).add(pid)
 
+    file_type = module.symbol_table_name + constants.BANG + "file"
     for task in tasks:
         pid = int(task.pid)
         try:
-            for _fd, filp, _path in linux.LinuxUtilities.files_descriptors_for_process(
-                context, module.symbol_table_name, task
-            ):
-                note(filp.dereference(), pid)
+            files = task.files
+            table = files.get_fds() if files else 0
+            count = int(files.get_max_fds()) if table else 0
+            if 0 < count <= _MAX_FDS:
+                for filp in utility.array_of_pointers(
+                    table, count=count, subtype=file_type, context=context
+                ):
+                    if filp and filp.is_readable():
+                        note(filp.dereference(), pid)
         except exceptions.InvalidAddressException:
             pass
         try:
