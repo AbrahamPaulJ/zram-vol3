@@ -5,17 +5,19 @@
 
 Everything else (struct layouts, bitfields, ``enum zram_pageflags``) is read from the ISF.
 
-zsmalloc object encoding on x86_64, where ``MAX_POSSIBLE_PHYSMEM_BITS`` is 52
-(``arch/x86/include/asm/pgtable_64_types.h``, every tag from v5.15 to master), so
-``_PFN_BITS = 52 - PAGE_SHIFT = 40`` (``mm/zsmalloc.c``):
+zsmalloc object encoding on x86_64. ``_PFN_BITS = MAX_POSSIBLE_PHYSMEM_BITS - PAGE_SHIFT``
+(``mm/zsmalloc.c``), and ``MAX_POSSIBLE_PHYSMEM_BITS`` is 52 only when the kernel is built with
+``CONFIG_X86_5LEVEL`` (``arch/x86/include/asm/pgtable_64_types.h``, inside ``#ifdef
+CONFIG_X86_5LEVEL`` up to 6.15; the option is always on from 6.16). Without it zsmalloc falls back
+to ``MAX_PHYSMEM_BITS`` = 46. The build option is not in DWARF, so both widths are tried:
 
 ====  ===============  ==========================================================================
-name  kernels          ``obj`` layout (``location_to_obj`` / ``obj_to_location``)
+name  kernels          ``obj`` layout with 52 physical bits (PFN 40 bits); "/46" variants: PFN 34
 ====  ===============  ==========================================================================
 V1    up to 6.8        ``((pfn << 23) | idx) << 1``: OBJ_TAG_BITS = 1, OBJ_INDEX_BITS = 64-40-1
-V2    6.9 to 7.x       ``(pfn << 24) | idx``: no tag shift, OBJ_INDEX_BITS = 64-40 (commit 26e93839d6d9)
-V3    2026 master      ``(pfn << 24) | (class << 15) | idx``: ZS_OBJ_CLASS_BITS = CLASS_BITS + 1 = 9,
-                       ZS_OBJ_IDX_BITS = 24 - 9 = 15 (mm/zsmalloc.c, master as of 2026-12-11)
+V2    6.9 to 7.2       ``(pfn << 24) | idx``: no tag shift, OBJ_INDEX_BITS = 64-40 (commit 26e93839d6d9)
+V3    7.3 and later    ``(pfn << 24) | (class << 15) | idx``: ZS_OBJ_CLASS_BITS = CLASS_BITS + 1 = 9,
+                       ZS_OBJ_IDX_BITS = 24 - 9 = 15 (commit 9909b088b1f0)
 ====  ===============  ==========================================================================
 
 The encoding is never trusted on its own: every non-huge object starts with
@@ -30,8 +32,10 @@ from typing import List, Optional, Tuple
 PAGE_SHIFT = 12
 PAGE_SIZE = 1 << PAGE_SHIFT
 BITS_PER_LONG = 64
-MAX_POSSIBLE_PHYSMEM_BITS = 52
-PFN_BITS = MAX_POSSIBLE_PHYSMEM_BITS - PAGE_SHIFT
+# MAX_POSSIBLE_PHYSMEM_BITS with and without CONFIG_X86_5LEVEL.
+PHYSMEM_BITS_5LEVEL = 52
+PHYSMEM_BITS_4LEVEL = 46
+PFN_BITS = PHYSMEM_BITS_5LEVEL - PAGE_SHIFT
 
 ZSPAGE_MAGIC = 0x58
 ZS_HANDLE_SIZE = 8
@@ -50,6 +54,7 @@ class ObjEncoding:
     index_bits: int
     class_bits: int
     kernels: str
+    physmem_bits: int = PHYSMEM_BITS_5LEVEL
 
     def decode(self, obj: int) -> Tuple[int, int, Optional[int]]:
         """Returns (pfn, object index, size class index or None)."""
@@ -71,10 +76,19 @@ class ObjEncoding:
         return obj << self.tag_bits
 
 
-OBJ_V1 = ObjEncoding("V1", 1, BITS_PER_LONG - PFN_BITS - 1, 0, "up to 6.8")
-OBJ_V2 = ObjEncoding("V2", 0, BITS_PER_LONG - PFN_BITS, 0, "6.9 and later")
-OBJ_V3 = ObjEncoding("V3", 0, BITS_PER_LONG - PFN_BITS - 9, 9, "2026 class-in-obj change")
-ENCODINGS = (OBJ_V1, OBJ_V2, OBJ_V3)
+def _encodings(physmem_bits: int, suffix: str):
+    pfn_bits = physmem_bits - PAGE_SHIFT
+    free = BITS_PER_LONG - pfn_bits
+    return (
+        ObjEncoding("V1" + suffix, 1, free - 1, 0, "up to 6.8", physmem_bits),
+        ObjEncoding("V2" + suffix, 0, free, 0, "6.9 to 7.2", physmem_bits),
+        ObjEncoding("V3" + suffix, 0, free - 9, 9, "7.3 and later", physmem_bits),
+    )
+
+
+OBJ_V1, OBJ_V2, OBJ_V3 = _encodings(PHYSMEM_BITS_5LEVEL, "")
+OBJ_V1_46, OBJ_V2_46, OBJ_V3_46 = _encodings(PHYSMEM_BITS_4LEVEL, "/46")
+ENCODINGS = (OBJ_V1, OBJ_V2, OBJ_V3, OBJ_V1_46, OBJ_V2_46, OBJ_V3_46)
 
 _VERSION_RE = re.compile(rb"Linux version (\d+)\.(\d+)")
 
@@ -91,10 +105,34 @@ def kernel_version(banner) -> Optional[Tuple[int, int]]:
     return int(match.group(1)), int(match.group(2))
 
 
-def encoding_order(version: Optional[Tuple[int, int]]) -> List[ObjEncoding]:
-    """Encodings to try, most likely first for the given kernel version."""
+def encoding_order(
+    version: Optional[Tuple[int, int]], five_level: Optional[bool] = None
+) -> List[ObjEncoding]:
+    """Encodings to try, most likely first.
+
+    Args:
+        version: (major, minor) from the banner, if known
+        five_level: whether the kernel was built with CONFIG_X86_5LEVEL, if known
+            (see :func:`five_level_hint`); from 6.16 it always is
+    """
     if version is None:
-        return [OBJ_V2, OBJ_V1, OBJ_V3]
-    if version < (6, 9):
-        return [OBJ_V1, OBJ_V2, OBJ_V3]
-    return [OBJ_V2, OBJ_V3, OBJ_V1]
+        generations = ["V2", "V1", "V3"]
+    elif version < (6, 9):
+        generations = ["V1", "V2", "V3"]
+    elif version < (7, 3):
+        generations = ["V2", "V3", "V1"]
+    else:
+        generations = ["V3", "V2", "V1"]
+    if five_level is None and version is not None and version >= (6, 16):
+        five_level = True
+    widths = ["/46", ""] if five_level is False else ["", "/46"]
+    by_name = {encoding.name: encoding for encoding in ENCODINGS}
+    return [by_name[g + w] for w in widths for g in generations]
+
+
+def five_level_hint(module) -> Optional[bool]:
+    """CONFIG_X86_5LEVEL from the symbol table: ``__pgtable_l5_enabled`` only exists with it."""
+    try:
+        return bool(module.has_symbol("__pgtable_l5_enabled")) or None
+    except Exception:
+        return None

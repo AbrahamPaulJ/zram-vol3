@@ -96,7 +96,10 @@ def zram_devices(
 
     layer = context.layers[module.layer_name]
     physical = layer.config["memory_layer"]
-    order = kernel.encoding_order(kernel.kernel_version(layer.config.get("kernel_banner", None)))
+    order = kernel.encoding_order(
+        kernel.kernel_version(layer.config.get("kernel_banner", None)),
+        kernel.five_level_hint(module),
+    )
     vmemmap = zram.vmemmap_start(module)
     for area in swap_areas(module):
         if area.is_zram:

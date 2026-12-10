@@ -6,8 +6,9 @@
 A zram slot (``zram->table[index]``, index = swap offset) is decoded as in
 ``zram_read_page()`` / ``zram_read_from_zspool()`` (drivers/block/zram/zram_drv.c):
 
-* ``ZRAM_SAME``: the page is one ``unsigned long`` (``element``, or ``handle`` from 6.18 where the
-  union is gone) repeated over the page.
+* ``ZRAM_SAME``: the page is one ``unsigned long`` repeated over the page, kept in ``element``
+  (a union with ``handle``) up to 6.13 and in ``handle`` itself from 6.14, where the union was
+  removed (commit b4444a849f18).
 * ``ZRAM_WB``: the page was written back to the backing device; it is not in memory.
 * ``handle == 0``: nothing stored (never written, or freed).
 * stored size ``== PAGE_SIZE``: kept uncompressed (``ZRAM_HUGE``); copied as is.

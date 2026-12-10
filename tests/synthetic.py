@@ -4,7 +4,7 @@
 """A synthetic x86_64 Linux "machine" for unit tests: physical memory, 4-level page tables, a
 direct map, a vmemmap ``struct page`` array, and an ISF describing the kernel types zram uses.
 
-Each kernel era (5.15, 6.1, 6.8, 6.12, 6.18, 7.x) changes the ISF the way the real kernel did:
+Each kernel era (5.15, 6.1, 6.8, 6.12, 6.14, 6.18, 7.x, and 46-bit builds) changes the ISF the way the real kernel did:
 ``enum zram_pageflags`` values, the ``zram_table_entry`` layout, the zspage ``huge`` bit, the
 ``struct page`` word that links zspage pages, ``compressor`` vs ``comp_algs``, and the zsmalloc
 obj encoding. Field offsets of shared structs follow the real Ubuntu 6.8.0-147 ISF.
@@ -36,7 +36,7 @@ class Era:
     version: Tuple[int, int]
     flags: Tuple[str, ...]
     flag_shift: int
-    entry: str  # "union_ul", "uint_lock", "handle_ul", "attr"
+    entry: str  # "union_ul", "uint_lock", "handle_uint", "handle_ul", "attr"
     zspage_huge: bool
     next_field: str  # "index", "__folio_index"
     algs: str  # "compressor" or "comp_algs"
@@ -68,6 +68,18 @@ ERAS = {
         "comp_algs",
         kernel.OBJ_V2,
     ),
+    # 6.14: the handle/element union is gone (commit b4444a849f18); flags still unsigned int + lock.
+    "6.14": Era(
+        "6.14",
+        (6, 14),
+        ("ZRAM_SAME", "ZRAM_WB", "ZRAM_PP_SLOT", "ZRAM_HUGE", "ZRAM_IDLE") + _PRIO,
+        13,
+        "handle_uint",
+        True,
+        "index",
+        "comp_algs",
+        kernel.OBJ_V2,
+    ),
     "6.18": Era(
         "6.18",
         (6, 18),
@@ -78,6 +90,29 @@ ERAS = {
         "__folio_index",
         "comp_algs",
         kernel.OBJ_V2,
+    ),
+    # Built without CONFIG_X86_5LEVEL (possible up to 6.15): MAX_POSSIBLE_PHYSMEM_BITS = 46.
+    "6.8/46": Era(
+        "6.8/46",
+        (6, 8),
+        _OLD_FLAGS + _PRIO,
+        13,
+        "union_ul",
+        True,
+        "index",
+        "comp_algs",
+        kernel.OBJ_V1_46,
+    ),
+    "6.12/46": Era(
+        "6.12/46",
+        (6, 12),
+        ("ZRAM_SAME", "ZRAM_WB", "ZRAM_UNDER_WB", "ZRAM_HUGE", "ZRAM_IDLE") + _PRIO,
+        13,
+        "uint_lock",
+        True,
+        "index",
+        "comp_algs",
+        kernel.OBJ_V2_46,
     ),
     "7.x": Era(
         "7.x",
@@ -245,6 +280,9 @@ def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: i
             "unnamed_field_0": _field(0, {"kind": "union", "name": "zram_entry_union"}, True),
             "flags": _field(8, _base("unsigned int")),
         }
+        entry_size = 16
+    elif era.entry == "handle_uint":
+        entry = {"handle": _field(0, UL), "flags": _field(8, _base("unsigned int"))}
         entry_size = 16
     elif era.entry == "handle_ul":
         entry = {"handle": _field(0, UL), "flags": _field(8, UL)}
@@ -505,7 +543,7 @@ class ZramBuilder:
     def entry(self, slot: int, handle: int, flags: int) -> None:
         address = self.table + 16 * slot
         self.m.write_u64(address, handle)
-        if self.era.entry in ("uint_lock", "attr"):
+        if self.era.entry in ("uint_lock", "handle_uint", "attr"):
             self.m.write_u32(address + 8, flags)
         else:
             self.m.write_u64(address + 8, flags)

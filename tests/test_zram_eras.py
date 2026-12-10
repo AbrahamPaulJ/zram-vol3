@@ -129,7 +129,7 @@ def test_era_evidence(era_name):
     assert same.zs_object is None and same.slot.element == 0x4142434445464748
 
 
-@pytest.mark.parametrize("era_name", ["6.8", "6.12", "7.x"])
+@pytest.mark.parametrize("era_name", ["6.8", "6.12", "7.x", "6.8/46"])
 def test_priority_selects_secondary_algorithm(era_name):
     device, _, _ = build_era(era_name)
     assert device.algorithms[:2] == ["lzo-rle", "lz4"]
@@ -165,7 +165,7 @@ def test_obj_encodings_round_trip():
     rng = random.Random(11)
     for encoding in kernel.ENCODINGS:
         for _ in range(1000):
-            pfn = rng.randrange(1 << kernel.PFN_BITS)
+            pfn = rng.randrange(1 << (encoding.physmem_bits - kernel.PAGE_SHIFT))
             index = rng.randrange(1 << min(encoding.index_bits, 15))
             class_index = rng.randrange(255)
             pfn_out, index_out, class_out = encoding.decode(
@@ -187,7 +187,21 @@ def test_kernel_version_and_order():
     assert kernel.kernel_version("Linux version 6.8.0-147-generic (buildd@x)") == (6, 8)
     assert kernel.encoding_order((6, 8))[0] is kernel.OBJ_V1
     assert kernel.encoding_order((6, 17))[0] is kernel.OBJ_V2
+    assert kernel.encoding_order((7, 3))[0] is kernel.OBJ_V3
+    assert kernel.encoding_order((6, 8), five_level=False)[0] is kernel.OBJ_V1_46
     assert kernel.kernel_version(None) is None
+    # Every order holds all six layouts, so the header check can always fall back.
+    for version in (None, (5, 15), (6, 8), (6, 12), (6, 17), (7, 3)):
+        assert sorted(e.name for e in kernel.encoding_order(version)) == sorted(
+            e.name for e in kernel.ENCODINGS
+        )
+
+
+def test_46_bit_layouts():
+    # Without CONFIG_X86_5LEVEL: _PFN_BITS = 46 - 12 = 34.
+    assert kernel.OBJ_V1_46.encode(0x12345, 7) == ((0x12345 << 29) | 7) << 1
+    assert kernel.OBJ_V2_46.encode(0x12345, 7) == (0x12345 << 30) | 7
+    assert kernel.OBJ_V3_46.encode(0x12345, 7, 200) == (0x12345 << 30) | (200 << 21) | 7
 
 
 def test_pool_rejects_bad_page_address():
@@ -203,3 +217,11 @@ def test_bulk_slot_iteration_matches_object_model(era_name):
     bulk = list(device.iter_slots(chunk=5))
     assert len(bulk) == z.num_slots
     assert bulk == [device.slot(i) for i in range(z.num_slots)]
+
+
+def test_encodings_fit_in_64_bits():
+    for encoding in kernel.ENCODINGS:
+        pfn_bits = encoding.physmem_bits - kernel.PAGE_SHIFT
+        assert pfn_bits + encoding.class_bits + encoding.index_bits + encoding.tag_bits == 64
+        top = encoding.encode((1 << pfn_bits) - 1, (1 << encoding.index_bits) - 1, 511)
+        assert top < 1 << 64

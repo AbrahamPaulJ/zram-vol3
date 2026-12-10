@@ -63,7 +63,7 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
             self.config["zram_address"],
             kernel_layer.config["memory_layer"],
             zram.vmemmap_start(self._module),
-            kernel.encoding_order(version),
+            kernel.encoding_order(version, kernel.five_level_hint(self._module)),
         )
         self._cache: collections.OrderedDict[int, bytes] = collections.OrderedDict()
         self._cache_pages = self.config.get("cache_pages", 4096) or 0
