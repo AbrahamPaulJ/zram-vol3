@@ -223,3 +223,22 @@ def test_swap_cache_absent_symbols():
     swap = context.layers[context.layers[layer_name].swap_layer_for(0)]
     assert not swap.swap_cache.available
     assert swap.swap_cache_pfn(1) is None
+
+
+def test_swap_cache_large_folio():
+    m = synthetic.Machine(synthetic.ERAS["6.8"])
+    z = synthetic.ZramBuilder(m)
+    populate(z)
+    synthetic.add_swap_areas(m, z)
+    head = m.alloc_pfn()
+    second = m.alloc_pfn()
+    assert second == head + 1
+    m.write_phys(head, 0, b"FOLIO-P0" * 512)
+    m.write_phys(second, 0, b"FOLIO-P1" * 512)
+    synthetic.add_swap_cache(m, 0, {}, folios={10: (head, 2)})
+    context, layer_name, table = m.build()
+    automagic.install(context, layer_name, table, 0)
+    swap = context.layers[context.layers[layer_name].swap_layer_for(0)]
+    assert swap.swap_cache_pfn(10) == head
+    assert swap.swap_cache_pfn(11) == head + 1
+    assert swap.read(11 * 4096, 8) == b"FOLIO-P1"

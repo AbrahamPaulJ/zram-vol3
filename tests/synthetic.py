@@ -666,7 +666,9 @@ def add_swap_areas(m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True)
     return areas
 
 
-def add_swap_cache(m: Machine, swap_type: int, pages: Dict[int, int], shadows=()) -> None:
+def add_swap_cache(
+    m: Machine, swap_type: int, pages: Dict[int, int], shadows=(), folios=None
+) -> None:
     """swapper_spaces[swap_type][0].i_pages holds ``pages`` {swap offset: pfn} and value entries.
 
     The XArray has two levels (a shift-6 head node and shift-0 leaves) so the walk descends.
@@ -680,6 +682,12 @@ def add_swap_cache(m: Machine, swap_type: int, pages: Dict[int, int], shadows=()
     leaves = {}
     entries = {offset: m.page_struct(pfn) for offset, pfn in pages.items()}
     entries.update({offset: (offset << 1) | 1 for offset in shadows})
+    heads = {}
+    # A large folio (first offset -> (head pfn, pages)) is stored at every index it covers.
+    for first, (head_pfn, count) in (folios or {}).items():
+        for i in range(count):
+            entries[first + i] = m.page_struct(head_pfn)
+        heads[m.page_struct(head_pfn)] = first
     for offset, value in entries.items():
         chunk = offset >> 6
         if chunk not in leaves:
@@ -690,6 +698,6 @@ def add_swap_cache(m: Machine, swap_type: int, pages: Dict[int, int], shadows=()
         m.write_u64(leaves[chunk] + 40 + 8 * (offset & 63), value)
         if value & 1 == 0:
             # folio->swap (page->private): the generic swp_entry_t of the folio's first page.
-            m.write_u64(value + 40, (swap_type << 58) | offset)
+            m.write_u64(value + 40, (swap_type << 58) | heads.get(value, offset))
     m.write_u64(space + 8 + 8, top + 2)
     m.symbols["swapper_spaces"] = (spaces_table, _array(0, _ptr(_struct("address_space"))))
