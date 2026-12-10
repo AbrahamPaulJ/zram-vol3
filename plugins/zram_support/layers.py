@@ -1,0 +1,223 @@
+# This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
+# which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
+#
+"""Layers: a zram swap device as a data layer, and a Linux Intel32e layer that maps swap PTEs to it.
+
+``ZramSwapLayer`` exposes one zram swap area as a flat address space in bytes (swap offset * 4096),
+serving decompressed pages. ``LinuxZramIntel32e`` overrides only ``_translate``: when the page walk
+ends in a swap PTE whose type has a configured ``swap_layers/swap_layers<type>``, the address
+translates into that layer, exactly as ``WindowsIntel32e`` does for pagefiles. Process layers
+copy their parent's class and configuration (``GenericIntelProcess._add_process_layer``), so every
+plugin's process layers inherit the mapping.
+"""
+
+import collections
+import logging
+from typing import Any, Dict, List, Optional, Tuple
+
+from volatility3.framework import exceptions, interfaces
+from volatility3.framework.configuration import requirements
+from volatility3.framework.layers import intel
+
+from . import kernel, swap_pte, zram
+
+vollog = logging.getLogger(__name__)
+
+
+class ZramSwapLayer(interfaces.layers.DataLayerInterface):
+    """One zram swap area: offset ``slot * 4096 + n`` is byte ``n`` of the page in ``slot``."""
+
+    _version = (1, 0, 0)
+    _required_framework_version = (2, 28, 0)
+    _direct_metadata = collections.ChainMap(
+        {"os": "Linux", "mapped": False},
+        interfaces.layers.DataLayerInterface._direct_metadata,
+    )
+
+    def __init__(
+        self,
+        context: interfaces.context.ContextInterface,
+        config_path: str,
+        name: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(context=context, config_path=config_path, name=name, metadata=metadata)
+        self._kernel_layer = self.config["kernel_layer"]
+        kernel_layer = context.layers[self._kernel_layer]
+        self._module = context.module(
+            self.config["kernel_symbols"],
+            self._kernel_layer,
+            offset=self.config.get("kernel_virtual_offset", 0) or 0,
+        )
+        version = kernel.kernel_version(kernel_layer.config.get("kernel_banner", None))
+        self.device = zram.ZramDevice(
+            context,
+            self._module,
+            self.config["zram_address"],
+            kernel_layer.config["memory_layer"],
+            zram.vmemmap_start(self._module),
+            kernel.encoding_order(version),
+        )
+        self._cache: collections.OrderedDict[int, bytes] = collections.OrderedDict()
+        self._cache_pages = self.config.get("cache_pages", 4096) or 0
+
+    @classmethod
+    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return [
+            requirements.TranslationLayerRequirement(
+                name="kernel_layer",
+                description="Kernel virtual layer used to read zram and zsmalloc structures",
+                optional=False,
+            ),
+            requirements.SymbolTableRequirement(
+                name="kernel_symbols",
+                description="Kernel symbol table that includes zram.ko's types",
+                optional=False,
+            ),
+            requirements.IntRequirement(name="kernel_virtual_offset", optional=True, default=0),
+            requirements.IntRequirement(
+                name="zram_address", description="Address of the struct zram", optional=False
+            ),
+            requirements.IntRequirement(
+                name="swap_type", description="Swap type (index in swap_info)", optional=False
+            ),
+            requirements.IntRequirement(
+                name="cache_pages",
+                description="Decompressed pages kept in memory",
+                optional=True,
+                default=4096,
+            ),
+        ]
+
+    @property
+    def dependencies(self) -> List[str]:
+        return [self._kernel_layer]
+
+    @property
+    def minimum_address(self) -> int:
+        return 0
+
+    @property
+    def maximum_address(self) -> int:
+        return self.device.num_slots * kernel.PAGE_SIZE - 1
+
+    @property
+    def swap_type(self) -> int:
+        return self.config["swap_type"]
+
+    def page(self, slot: int) -> bytes:
+        """Decompressed page of a slot; raises :class:`zram.ZramError` when it has none."""
+        data = self._cache.get(slot)
+        if data is not None:
+            self._cache.move_to_end(slot)
+            return data
+        data = self.device.read_slot(slot).data
+        if self._cache_pages:
+            self._cache[slot] = data
+            if len(self._cache) > self._cache_pages:
+                self._cache.popitem(last=False)
+        return data
+
+    def is_valid(self, offset: int, length: int = 1) -> bool:
+        if offset < 0 or length <= 0 or offset + length - 1 > self.maximum_address:
+            return False
+        first = offset >> kernel.PAGE_SHIFT
+        last = (offset + length - 1) >> kernel.PAGE_SHIFT
+        return all(self.device.is_readable(slot) for slot in range(first, last + 1))
+
+    def read(self, offset: int, length: int, pad: bool = False) -> bytes:
+        output = bytearray()
+        position = offset
+        end = offset + length
+        while position < end:
+            slot = position >> kernel.PAGE_SHIFT
+            in_page = position & (kernel.PAGE_SIZE - 1)
+            chunk = min(kernel.PAGE_SIZE - in_page, end - position)
+            try:
+                if position < 0 or position > self.maximum_address:
+                    raise zram.ZramError(f"offset {position:#x} outside the device", "outside")
+                data = self.page(slot)
+            except (zram.ZramError, exceptions.InvalidAddressException) as excp:
+                if not pad:
+                    raise exceptions.InvalidAddressException(
+                        self.name, position, f"zram slot {slot}: {excp}"
+                    ) from excp
+                data = bytes(kernel.PAGE_SIZE)
+            output += data[in_page : in_page + chunk]
+            position += chunk
+        return bytes(output)
+
+    def write(self, offset: int, data: bytes) -> None:
+        raise exceptions.LayerException(self.name, "zram swap layers are read-only")
+
+
+class LinuxZramIntel32e(intel.LinuxIntel32e):
+    """LinuxIntel32e that resolves swap PTEs through ``swap_layers/swap_layers<type>``."""
+
+    _version = (1, 0, 0)
+    _required_framework_version = (2, 28, 0)
+
+    def __init__(
+        self,
+        context: interfaces.context.ContextInterface,
+        config_path: str,
+        name: str,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        super().__init__(context=context, config_path=config_path, name=name, metadata=metadata)
+        self._swap_by_type: Dict[int, str] = {}
+        join = interfaces.configuration.path_join
+        count = self.config.get(join("swap_layers", "number_of_elements"), 0) or 0
+        for swap_type in range(count):
+            layer_name = self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None)
+            if isinstance(layer_name, str):
+                self._swap_by_type[swap_type] = layer_name
+        self._swap_layers = list(self._swap_by_type.values())
+        self._nr_swapfiles = self.config.get("nr_swapfiles", None)
+
+    @classmethod
+    def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        return super().get_requirements() + [
+            requirements.IntRequirement(
+                name="nr_swapfiles",
+                description="Number of swap types in use (types at or above it are not swap devices)",
+                optional=True,
+            )
+        ]
+
+    def swap_layer_for(self, swap_type: int) -> Optional[str]:
+        return self._swap_by_type.get(swap_type)
+
+    def swap_entry(self, offset: int) -> Optional[Tuple[int, int]]:
+        """(swap type, swap offset) when the page at ``offset`` is mapped by a swap PTE."""
+        try:
+            entry, position = self._translate_entry(offset & self.page_mask)
+        except exceptions.PagedInvalidAddressException:
+            return None
+        if position + 1 != self._page_size_in_bits or self._page_is_valid(entry):
+            return None
+        return swap_pte.decode(entry)
+
+    def _translate(self, offset: int) -> Tuple[int, int, str]:
+        try:
+            return super()._translate(offset)
+        except exceptions.PagedInvalidAddressException as excp:
+            if excp.invalid_bits != self._page_size_in_bits:
+                raise
+            decoded = swap_pte.decode(excp.entry)
+            if decoded is None:
+                raise
+            swap_type, swap_offset = decoded
+            layer_name = self._swap_by_type.get(swap_type)
+            if layer_name is not None:
+                mapped = (swap_offset << self._page_size_in_bits) | (offset & (self.page_size - 1))
+                return mapped, self.page_size, layer_name
+            if self._nr_swapfiles is not None and swap_type < self._nr_swapfiles:
+                raise exceptions.SwappedInvalidAddressException(
+                    layer_name=excp.layer_name,
+                    invalid_address=excp.invalid_address,
+                    invalid_bits=excp.invalid_bits,
+                    entry=excp.entry,
+                    swap_offset=swap_offset << self._page_size_in_bits,
+                ) from excp
+            raise

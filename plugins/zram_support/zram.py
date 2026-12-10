@@ -1,0 +1,237 @@
+# This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
+# which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
+#
+"""Reads one zram device (``struct zram``) and the pages stored in its slots.
+
+A zram slot (``zram->table[index]``, index = swap offset) is decoded as in
+``zram_read_page()`` / ``zram_read_from_zspool()`` (drivers/block/zram/zram_drv.c):
+
+* ``ZRAM_SAME``: the page is one ``unsigned long`` (``element``, or ``handle`` from 6.18 where the
+  union is gone) repeated over the page.
+* ``ZRAM_WB``: the page was written back to the backing device; it is not in memory.
+* ``handle == 0``: nothing stored (never written, or freed).
+* stored size ``== PAGE_SIZE``: kept uncompressed (``ZRAM_HUGE``); copied as is.
+* otherwise: compressed with ``comp_algs[priority]`` (6.2+, priority from the
+  ``ZRAM_COMP_PRIORITY_BIT1/2`` flags) or ``compressor`` (older kernels).
+
+The stored size is ``flags & ((1 << ZRAM_FLAG_SHIFT) - 1)``. ``ZRAM_FLAG_SHIFT`` is the value of
+the first member of ``enum zram_pageflags`` (24 on 5.15, ``PAGE_SHIFT + 1`` = 13 from 6.0), so it
+is read from the ISF together with every flag bit; nothing about the flag layout is hard-coded.
+"""
+
+import dataclasses
+import logging
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from volatility3.framework import exceptions, interfaces
+from volatility3.framework.objects import utility
+
+from . import codecs, kernel, zsmalloc
+
+vollog = logging.getLogger(__name__)
+
+STATE_COMPRESSED = "compressed"
+STATE_SAME = "same-filled"
+STATE_HUGE = "huge"
+STATE_WRITTEN_BACK = "written back"
+STATE_EMPTY = "empty"
+READABLE_STATES = (STATE_COMPRESSED, STATE_SAME, STATE_HUGE)
+
+_ALGORITHM_NAME_MAX = 64
+
+
+class ZramError(Exception):
+    """A slot's page could not be produced; ``state`` says why."""
+
+    def __init__(self, message: str, state: str) -> None:
+        super().__init__(message)
+        self.state = state
+
+
+@dataclasses.dataclass(frozen=True)
+class Slot:
+    """Decoded ``zram_table_entry`` (no page data)."""
+
+    index: int
+    state: str
+    flags: int
+    size: int
+    handle: int
+    element: Optional[int]
+    priority: int
+    algorithm: Optional[str]
+
+
+@dataclasses.dataclass(frozen=True)
+class SlotPage:
+    """A slot's page plus the evidence that produced it."""
+
+    slot: Slot
+    data: bytes
+    zs_object: Optional[zsmalloc.ZsObject]
+
+
+class ZramDevice:
+    """One ``struct zram`` read with the kernel symbol table (which must hold zram.ko's types).
+
+    Args:
+        context: the Volatility context
+        module: module over the plain kernel layer and the kernel symbol table
+        zram_address: address of the ``struct zram``
+        physical_layer: name of the physical memory layer
+        vmemmap_start: virtual address of ``struct page`` for PFN 0
+        encodings: zsmalloc obj encodings to try, most likely first
+    """
+
+    def __init__(
+        self,
+        context: interfaces.context.ContextInterface,
+        module: interfaces.context.ModuleInterface,
+        zram_address: int,
+        physical_layer: str,
+        vmemmap_start: int,
+        encodings: Sequence[kernel.ObjEncoding] = kernel.ENCODINGS,
+    ) -> None:
+        self._context = context
+        self._module = module
+        self.address = zram_address
+        self.zram = module.object(object_type="zram", offset=zram_address, absolute=True)
+        self._physical_layer = physical_layer
+        self._vmemmap = vmemmap_start
+        self._encodings = encodings
+        self._pool: Optional[zsmalloc.ZsPool] = None
+
+        self.flag_bits: Dict[str, int] = dict(module.get_enumeration("zram_pageflags").choices)
+        self.flag_shift = min(self.flag_bits.values())
+        self._size_mask = (1 << self.flag_shift) - 1
+
+        entry_type = module.get_type("zram_table_entry")
+        self._entry_size = entry_type.size
+        self._flags_in_attr = not entry_type.has_member("flags")
+        self._element_member = "element" if entry_type.has_member("element") else "handle"
+        self.algorithms = self._read_algorithms()
+
+    @classmethod
+    def required_types(cls) -> Tuple[str, ...]:
+        return ("zram", "zram_table_entry", "zs_pool", "zspage", "size_class", "page")
+
+    # Device properties
+
+    @property
+    def disksize(self) -> int:
+        return int(self.zram.disksize)
+
+    @property
+    def num_slots(self) -> int:
+        return self.disksize >> kernel.PAGE_SHIFT
+
+    @property
+    def pool(self) -> zsmalloc.ZsPool:
+        if self._pool is None:
+            self._pool = zsmalloc.ZsPool(
+                self._context,
+                self._module,
+                int(self.zram.mem_pool),
+                self._physical_layer,
+                self._vmemmap,
+                self._encodings,
+            )
+        return self._pool
+
+    def _read_algorithms(self) -> List[Optional[str]]:
+        """Primary algorithm first, then recompression algorithms (None where unset)."""
+        names: List[Optional[str]] = []
+        if self.zram.has_member("comp_algs"):
+            for pointer in self.zram.comp_algs:
+                if not pointer:
+                    names.append(None)
+                    continue
+                try:
+                    names.append(utility.pointer_to_string(pointer, _ALGORITHM_NAME_MAX))
+                except exceptions.InvalidAddressException:
+                    names.append(None)
+        elif self.zram.has_member("compressor"):
+            names.append(utility.array_to_string(self.zram.compressor))
+        return names
+
+    def has_flag(self, flags: int, name: str) -> bool:
+        bit = self.flag_bits.get(name)
+        return bit is not None and bool((flags >> bit) & 1)
+
+    # Slots
+
+    def table_entry(self, index: int):
+        if not 0 <= index < self.num_slots:
+            raise ZramError(f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY)
+        address = int(self.zram.table) + index * self._entry_size
+        return self._module.object(object_type="zram_table_entry", offset=address, absolute=True)
+
+    def slot(self, index: int) -> Slot:
+        entry = self.table_entry(index)
+        flags = int(entry.attr.flags) if self._flags_in_attr else int(entry.flags)
+        handle = int(entry.handle)
+        size = flags & self._size_mask
+        priority = 0
+        if "ZRAM_COMP_PRIORITY_BIT1" in self.flag_bits:
+            priority = (flags >> self.flag_bits["ZRAM_COMP_PRIORITY_BIT1"]) & 0x3
+        algorithm = self.algorithms[priority] if priority < len(self.algorithms) else None
+        element = None
+        if self.has_flag(flags, "ZRAM_SAME"):
+            state = STATE_SAME
+            element = int(entry.member(attr=self._element_member))
+        elif self.has_flag(flags, "ZRAM_WB"):
+            state = STATE_WRITTEN_BACK
+        elif not handle:
+            state = STATE_EMPTY
+        elif size == kernel.PAGE_SIZE or self.has_flag(flags, "ZRAM_HUGE"):
+            state = STATE_HUGE
+        else:
+            state = STATE_COMPRESSED
+        if state != STATE_COMPRESSED:
+            algorithm = None
+        return Slot(index, state, flags, size, handle, element, priority, algorithm)
+
+    def read_slot(self, index: int) -> SlotPage:
+        """Produces the 4 KiB page stored in a slot, or raises :class:`ZramError`."""
+        slot = self.slot(index)
+        if slot.state == STATE_SAME:
+            data = (slot.element & ((1 << 64) - 1)).to_bytes(8, "little") * (kernel.PAGE_SIZE // 8)
+            return SlotPage(slot, data, None)
+        if slot.state not in READABLE_STATES:
+            raise ZramError(f"slot {index} is {slot.state}", slot.state)
+        try:
+            zs_object = self.pool.read(slot.handle, slot.size)
+        except zsmalloc.ZsmallocError as excp:
+            raise ZramError(f"slot {index}: {excp}", "zsmalloc error") from excp
+        if slot.size == kernel.PAGE_SIZE:
+            return SlotPage(slot, zs_object.data, zs_object)
+        if slot.algorithm is None:
+            raise ZramError(
+                f"slot {index}: no algorithm for priority {slot.priority}", "no algorithm"
+            )
+        try:
+            data = codecs.decompress(slot.algorithm, zs_object.data, kernel.PAGE_SIZE)
+        except codecs.CodecUnavailable as excp:
+            raise ZramError(f"slot {index}: {excp}", "codec unavailable") from excp
+        except codecs.DecompressionError as excp:
+            raise ZramError(f"slot {index}: {excp}", "decompression error") from excp
+        return SlotPage(slot, data, zs_object)
+
+    def is_readable(self, index: int) -> bool:
+        """Cheap check from the table entry only (no zsmalloc read, no decompression)."""
+        try:
+            slot = self.slot(index)
+        except (ZramError, exceptions.InvalidAddressException):
+            return False
+        if slot.state not in READABLE_STATES:
+            return False
+        if slot.state == STATE_COMPRESSED:
+            return slot.algorithm is not None and codecs.backend(slot.algorithm) is not None
+        return True
+
+
+def vmemmap_start(module: interfaces.context.ModuleInterface) -> int:
+    """Virtual address of the ``struct page`` array (x86_64, 4-level paging)."""
+    if module.has_symbol("vmemmap_base"):
+        return int(module.object_from_symbol("vmemmap_base"))
+    return kernel.VMEMMAP_BASE_L4

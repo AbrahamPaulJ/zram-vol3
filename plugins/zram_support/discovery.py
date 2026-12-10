@@ -1,0 +1,87 @@
+# This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
+# which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
+#
+"""Finds swap areas (``swap_info[]``) and the zram device behind each one.
+
+A swap area is zram when its block device's ``gendisk`` is named ``zram*`` and its
+``private_data`` is a ``struct zram`` whose ``disk`` points back to that same ``gendisk``
+(the back-pointer check is structural: no name heuristics alone).
+"""
+
+import dataclasses
+import logging
+from typing import Iterator, Optional
+
+from volatility3.framework import exceptions, interfaces
+from volatility3.framework.objects import utility
+
+vollog = logging.getLogger(__name__)
+
+_NAME_MAX = 256
+
+
+@dataclasses.dataclass(frozen=True)
+class SwapArea:
+    swap_type: int
+    address: int
+    flags: int
+    priority: int
+    pages: int
+    max_pages: int
+    inuse_pages: int
+    disk_name: Optional[str]
+    file_name: Optional[str]
+    zram_address: Optional[int]
+
+    @property
+    def is_zram(self) -> bool:
+        return self.zram_address is not None
+
+
+def _file_name(file_object) -> Optional[str]:
+    try:
+        dentry = file_object.f_path.dentry.dereference()
+        return utility.pointer_to_string(dentry.d_name.name, _NAME_MAX)
+    except (exceptions.InvalidAddressException, AttributeError):
+        return None
+
+
+def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]:
+    """Yields every used entry of ``swap_info[]`` below ``nr_swapfiles``."""
+    if not (module.has_symbol("swap_info") and module.has_symbol("nr_swapfiles")):
+        vollog.info("Kernel symbols have no swap_info / nr_swapfiles: swap areas not listed")
+        return
+    count = int(module.object_from_symbol("nr_swapfiles"))
+    table = module.object_from_symbol("swap_info")
+    has_zram_types = module.has_type("zram")
+    for swap_type in range(min(count, table.vol.count)):
+        pointer = table[swap_type]
+        if not pointer:
+            continue
+        try:
+            info = pointer.dereference()
+            disk_name = None
+            zram_address = None
+            if info.has_member("bdev") and info.bdev:
+                disk = info.bdev.dereference().bd_disk.dereference()
+                disk_name = utility.array_to_string(disk.disk_name)
+                if has_zram_types and disk_name.startswith("zram") and disk.private_data:
+                    candidate = int(disk.private_data)
+                    device = module.object(object_type="zram", offset=candidate, absolute=True)
+                    if int(device.disk) == disk.vol.offset:
+                        zram_address = candidate
+            file_name = _file_name(info.swap_file.dereference()) if info.swap_file else None
+            yield SwapArea(
+                swap_type=swap_type,
+                address=pointer.dereference().vol.offset,
+                flags=int(info.flags),
+                priority=int(info.prio),
+                pages=int(info.pages),
+                max_pages=int(info.max),
+                inuse_pages=int(info.inuse_pages),
+                disk_name=disk_name,
+                file_name=file_name,
+                zram_address=zram_address,
+            )
+        except exceptions.InvalidAddressException as excp:
+            vollog.debug(f"swap_info[{swap_type}] unreadable: {excp}")
