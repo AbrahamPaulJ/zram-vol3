@@ -1,0 +1,8 @@
+Volatility 3 Framework 2.28.2
+
+Type	swap_info_struct	Device	File	Is zram	struct zram	Priority	Pages	Used pages	Flags
+
+0	0xffff8ed6021a2000	zram0	zram0	True	0xffff8ed65c57a800	100	262143	4992	0x1853
+1	0xffff8ed6021b3e00	zram1	zram1	True	0xffff8ed65c57ba00	100	262143	5376	0x1853
+2	0xffff8ed605df1a00	zram2	zram2	True	0xffff8ed65c57ae00	100	262143	4928	0x1853
+26.74 s

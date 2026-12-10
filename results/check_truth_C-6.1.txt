@@ -1,0 +1,44 @@
+kernel layer layer_name: ZramIntel32e
+process layer layer_name_Process633: ZramIntel32e
+setup (automagic, symbols): 12.9 s
+kind/state          total verified other
+halfz/present         896      896 
+halfz/swapped        3200     3200 
+random/present        896      896 
+random/swapped       3200     3200 
+same/present          896      896 
+same/swapped         3200     3200 
+text/present          896      896 
+text/swapped         3200     3200 
+all pages: 16384/16384 verified
+zram slot state per kind: {('text', 'compressed'): 3200, ('random', 'huge'): 3200, ('same', 'same-filled'): 3200, ('halfz', 'compressed'): 3200}
+zsmalloc obj encodings matched: {'V1': 9600}
+objects spanning two pages, per kind: {'text': 48, 'halfz': 46}
+swapped pages found in the swap cache, per kind: {}
+swapped pages on type 0 (lzo-rle): 4096/4096 verified
+swapped pages on type 1 (lz4): 4608/4608 verified
+swapped pages on type 2 (zstd): 4096/4096 verified
+swapped page reads: 12800 in 5.3 s = 2438 pages/s (includes the page walk)
+	Command being timed: "python3 /mnt/c/Users/abrah/AppData/Local/Temp/claude/s/656075107739/scratchpad/run_ct.py /home/abrah/volvm/volcache-bc2 tools/check_truth.py /home/abrah/volvm/samples/C-6.1.elf /home/abrah/volvm/symbols-deb12 /home/abrah/volvm/truth/C-6.1/marker.json --json /mnt/c/Users/abrah/Desktop/CC/competitions/volatility/zram-vol3-bc/results/check_truth_C-6.1.json"
+	User time (seconds): 18.89
+	System time (seconds): 3.25
+	Percent of CPU this job got: 92%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 0:24.04
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 430472
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 8
+	Minor (reclaiming a frame) page faults: 202310
+	Voluntary context switches: 2972
+	Involuntary context switches: 47
+	Swaps: 0
+	File system inputs: 1240704
+	File system outputs: 128
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

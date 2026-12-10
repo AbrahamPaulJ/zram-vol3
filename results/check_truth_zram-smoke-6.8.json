@@ -1,0 +1,71 @@
+{
+ "image": "zram-smoke-6.8.elf",
+ "pid": 7595,
+ "pages_total": 16384,
+ "pages_verified": 16384,
+ "swapped_total": 9955,
+ "swapped_verified": 9955,
+ "zsmalloc_objects": 7466,
+ "spanning_objects": 161,
+ "swap_cache_hits": 0,
+ "setup_seconds": 23.4,
+ "swapped_read_seconds": 4.7,
+ "kernel_layer_class": "ZramIntel32e",
+ "process_layer_class": "ZramIntel32e",
+ "results": {
+  "text/swapped": {
+   "total": 2489,
+   "verified": 2489
+  },
+  "random/swapped": {
+   "total": 2489,
+   "verified": 2489
+  },
+  "same/swapped": {
+   "total": 2489,
+   "verified": 2489
+  },
+  "halfz/swapped": {
+   "total": 2488,
+   "verified": 2488
+  },
+  "halfz/present": {
+   "total": 1608,
+   "verified": 1608
+  },
+  "text/present": {
+   "total": 1607,
+   "verified": 1607
+  },
+  "random/present": {
+   "total": 1607,
+   "verified": 1607
+  },
+  "same/present": {
+   "total": 1607,
+   "verified": 1607
+  }
+ },
+ "slot_states": {
+  "text/compressed": 2489,
+  "random/huge": 2489,
+  "same/same-filled": 2489,
+  "halfz/compressed": 2488
+ },
+ "encodings": {
+  "V1": 7466
+ },
+ "spanning": {
+  "halfz": 81,
+  "text": 80
+ },
+ "in_swap_cache": {},
+ "by_device": {
+  "type 0 (lzo-rle)": {
+   "total": 9955,
+   "verified": 9955
+  }
+ },
+ "failures": [],
+ "swapped_pages_per_second": 2111
+}

@@ -1,0 +1,8 @@
+Volatility 3 Framework 2.28.2
+
+Swap type	Device	struct zram	Disk size	Algorithm	Recompression algorithms	Slots	Pages stored	Same-filled	Huge	Written back	Compressed bytes	Pool pages
+
+0	zram0	0xffff8d6dc1367000	1073741824	lzo-rle	N/A	262144	5120	1049	1048	0	5904064	1781
+1	zram1	0xffff8d6df03db400	1073741824	lz4	N/A	262144	5112	1038	1039	0	5882851	1766
+2	zram2	0xffff8d6df03daa00	1073741824	zstd	N/A	262144	4634	984	984	0	4781140	1554
+33.29 s
