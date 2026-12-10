@@ -11,13 +11,14 @@ Runs after the Linux symbol finder (priority 40) has given the kernel layer its 
    kernel structures through, so the layer graph has no cycle;
 3. adds one ``ZramSwapLayer`` per zram area and records it as ``swap_layers/swap_layers<type>``
    in the kernel layer's configuration (the same plumbing the Windows pagefile support uses);
-4. replaces the kernel layer by a ``LinuxZramIntel32e`` with the same name and configuration path,
-   so plugins, process layers and ``--save-config`` all see it.
+4. replaces the kernel layer by a zram-aware subclass of the same class (``LinuxZramIntel32e`` or
+   ``ZramIntel32e``) with the same name and configuration path, so plugins, process layers and
+   ``--save-config`` all see it.
 
 The kernel layer is ``LinuxIntel32e`` when ``LinuxIntelStacker`` built it, but plain ``Intel32e``
-when ``LinuxIntelVMCOREINFOStacker`` did (Volatility 3 2.28.2, any dump carrying a VMCOREINFO note,
-such as QEMU ``dump-guest-memory``). Both are accepted; the replacement is always the Linux class,
-which is what the banner stacker would have built.
+when ``LinuxIntelVMCOREINFOStacker`` did (Volatility 3 2.28.2 and develop, any dump carrying a
+VMCOREINFO note, such as QEMU ``dump-guest-memory``). The class is kept, so PROT_NONE pages and the
+physical address mask behave exactly as without this automagic.
 
 ``--zram-disable`` leaves the stock layer in place (the "before" view).
 """
@@ -27,15 +28,12 @@ from typing import List, Optional
 
 from volatility3.framework import constants, interfaces
 from volatility3.framework.configuration import requirements
-from volatility3.framework.layers import intel
 
 from . import discovery, layers
 
 vollog = logging.getLogger(__name__)
 
-_LAYER_CLASS = layers.LinuxZramIntel32e.__module__ + "." + layers.LinuxZramIntel32e.__name__
 _SWAP_CLASS = layers.ZramSwapLayer.__module__ + "." + layers.ZramSwapLayer.__name__
-_REPLACEABLE = (intel.Intel32e, intel.LinuxIntel32e)
 
 
 def install(
@@ -44,13 +42,14 @@ def install(
     symbol_table: str,
     kernel_virtual_offset: int = 0,
 ) -> Optional[List[int]]:
-    """Swaps ``layer_name`` for a ``LinuxZramIntel32e`` backed by every zram swap area.
+    """Swaps ``layer_name`` for a zram-aware copy of its class, backed by every zram swap area.
 
     Returns the swap types that got a zram layer, or None when nothing was changed.
     """
     join = interfaces.configuration.path_join
     layer = context.layers[layer_name]
-    if type(layer) not in _REPLACEABLE:
+    replacement = layers.REPLACEMENTS.get(type(layer))
+    if replacement is None:
         return None
     module = context.module(symbol_table, layer_name, offset=kernel_virtual_offset)
     if not module.has_symbol("swap_info"):
@@ -97,11 +96,11 @@ def install(
     context.config[join(config_path, "nr_swapfiles")] = int(
         module.object_from_symbol("nr_swapfiles")
     )
-    context.config[join(config_path, "class")] = _LAYER_CLASS
+    context.config[join(config_path, "class")] = replacement.__module__ + "." + replacement.__name__
 
     metadata = dict(layer._metadata)
     context.layers.del_layer(layer_name)
-    context.add_layer(layers.LinuxZramIntel32e(context, config_path, layer_name, metadata=metadata))
+    context.add_layer(replacement(context, config_path, layer_name, metadata=metadata))
     vollog.info(
         f"zram: swap type(s) {installed} of {layer_name} now read from zram "
         f"(use --zram-disable for the stock view)"

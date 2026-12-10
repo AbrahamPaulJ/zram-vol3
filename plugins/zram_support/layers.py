@@ -4,7 +4,7 @@
 """Layers: a zram swap device as a data layer, and a Linux Intel32e layer that maps swap PTEs to it.
 
 ``ZramSwapLayer`` exposes one zram swap area as a flat address space in bytes (swap offset * 4096),
-serving decompressed pages. ``LinuxZramIntel32e`` overrides only ``_translate``: when the page walk
+serving decompressed pages. ``ZramSwapMixin`` overrides only ``_translate``: when the page walk
 ends in a swap PTE whose type has a configured ``swap_layers/swap_layers<type>``, the address
 translates into that layer, exactly as ``WindowsIntel32e`` does for pagefiles. Process layers
 copy their parent's class and configuration (``GenericIntelProcess._add_process_layer``), so every
@@ -178,8 +178,15 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
         raise exceptions.LayerException(self.name, "zram swap layers are read-only")
 
 
-class LinuxZramIntel32e(intel.LinuxIntel32e):
-    """LinuxIntel32e that resolves swap PTEs through ``swap_layers/swap_layers<type>``."""
+class ZramSwapMixin:
+    """Resolves swap PTEs through ``swap_layers/swap_layers<type>``; mixed into an Intel32e class.
+
+    The automagic keeps the class the framework chose for the kernel layer and adds only this
+    behaviour: ``LinuxIntel32e`` (banner stacker) becomes :class:`LinuxZramIntel32e`, plain
+    ``Intel32e`` (VMCOREINFO stacker, e.g. QEMU ``dump-guest-memory``) becomes
+    :class:`ZramIntel32e`. PROT_NONE handling and the physical address mask therefore stay exactly
+    as in stock Volatility; only pages behind a zram swap entry change.
+    """
 
     _version = (1, 0, 0)
     _required_framework_version = (2, 28, 0)
@@ -268,3 +275,21 @@ class LinuxZramIntel32e(intel.LinuxIntel32e):
                     swap_offset=swap_offset << self._page_size_in_bits,
                 ) from excp
             raise
+
+
+class LinuxZramIntel32e(ZramSwapMixin, intel.LinuxIntel32e):
+    """``LinuxIntel32e`` that reads pages swapped to zram."""
+
+    _version = (1, 0, 0)
+    _required_framework_version = (2, 28, 0)
+
+
+class ZramIntel32e(ZramSwapMixin, intel.Intel32e):
+    """``Intel32e`` (as built for dumps with a VMCOREINFO note) that reads pages swapped to zram."""
+
+    _version = (1, 0, 0)
+    _required_framework_version = (2, 28, 0)
+
+
+#: Kernel layer class -> the class that replaces it.
+REPLACEMENTS = {intel.LinuxIntel32e: LinuxZramIntel32e, intel.Intel32e: ZramIntel32e}

@@ -115,10 +115,10 @@ class _ProcessPagesMixin:
             ),
         ]
 
-    def _kernel_layer(self) -> Optional[layers.LinuxZramIntel32e]:
+    def _kernel_layer(self) -> Optional[layers.ZramSwapMixin]:
         module = self.context.modules[self.config["kernel"]]
         layer = self.context.layers[module.layer_name]
-        if not isinstance(layer, layers.LinuxZramIntel32e):
+        if not isinstance(layer, layers.ZramSwapMixin):
             vollog.warning(_NOT_ACTIVE)
             return None
         return layer

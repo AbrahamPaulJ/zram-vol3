@@ -242,3 +242,35 @@ def test_swap_cache_large_folio():
     assert swap.swap_cache_pfn(10) == head
     assert swap.swap_cache_pfn(11) == head + 1
     assert swap.read(11 * 4096, 8) == b"FOLIO-P1"
+
+
+def test_vmcoreinfo_kernel_layer_keeps_its_class():
+    """A plain Intel32e kernel layer (VMCOREINFO stacker) becomes ZramIntel32e, not the Linux class.
+
+    PROT_NONE handling differs between the two (LinuxIntel32e treats PROT_NONE PTEs as present),
+    so changing the class would change stock plugin output on pages that have nothing to do with
+    zram.
+    """
+    from volatility3.framework.layers import intel
+
+    context, layer_name, table, pml4, expected, _ = build("6.8")
+    linux_layer = context.layers[layer_name]
+    plain_config = linux_layer.build_configuration()
+    plain_config["memory_layer"] = linux_layer.config["memory_layer"]
+    context.layers.del_layer(layer_name)
+    context.config.splice(linux_layer.config_path, plain_config)
+    context.add_layer(intel.Intel32e(context, linux_layer.config_path, layer_name))
+    assert automagic.install(context, layer_name, table, 0) == [0]
+    kernel_layer = context.layers[layer_name]
+    assert type(kernel_layer) is layers.ZramIntel32e
+    assert not isinstance(kernel_layer, intel.LinuxIntel32e)
+    plain = context.layers[context.layers[kernel_layer.swap_layer_for(0)].config["kernel_layer"]]
+    assert type(plain) is intel.Intel32e
+    proc = process_layer(context, layer_name, pml4)
+    assert type(proc) is layers.ZramIntel32e
+    assert hashlib.sha256(proc.read(BASE + 4096, 4096)).hexdigest() == expected[1][1]
+    # A PROT_NONE PTE is neither a swap entry nor a valid page here, as in stock Intel32e.
+    resident_pte = proc._translate_entry(BASE)[0]
+    prot_none = (resident_pte & ~1) | (1 << swap_pte.PAGE_BIT_PROTNONE)
+    assert not swap_pte.is_swap_pte(prot_none)
+    assert not proc._page_is_valid(prot_none)
