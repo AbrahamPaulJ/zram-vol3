@@ -15,7 +15,7 @@ measured, and everything not yet run on a real image says so.
 | Pure-Python LZO1X and LZO-RLE decoder (`plugins/zram_support/codecs/lzo.py`) | Written from the kernel's `Documentation/staging/lzo.rst`. Passes 248 vectors from the kernel's own `lib/lzo/lzo1x_compress.c` (built as a userspace harness) and from liblzo2 (lzo1x_1 and lzo1x_999) |
 | lz4 / lz4hc, zstd, deflate | `lz4` package or a pure-Python block decoder; `zstandard` (or `compression.zstd` on Python 3.14+); `zlib`. A missing package is reported, never guessed |
 | x86_64 swap PTE decoding | `__swp_type` / `__swp_offset` with the L1TF inverted offset (`arch/x86/include/asm/pgtable_64.h`) |
-| zsmalloc object reader | Three obj encodings (up to 6.8, 6.9+, 2026 class-in-obj), objects spanning two pages, huge zspages; every object's `handle \| OBJ_ALLOCATED_TAG` header is checked and the encodings are retried until one matches |
+| zsmalloc object reader | Three obj encodings (up to 6.8, 6.9 to 7.2, 7.3+), each for 52- and 46-bit physical address builds, objects spanning two pages, huge zspages; every object's `handle \| OBJ_ALLOCATED_TAG` header is checked and the encodings are retried until one matches |
 | zram slot decoding | Compressed, same-filled, huge, written back, empty; flag bits and `ZRAM_FLAG_SHIFT` come from `enum zram_pageflags` in the ISF; recompression priority selects the algorithm |
 | `ZramSwapLayer`, `LinuxZramIntel32e` | The kernel layer's `swap_layers` plumbing (as used for Windows pagefiles) maps a swap PTE to the zram layer; process layers inherit it |
 | `LinuxZramSwap` automagic | Finds zram swap areas from `swap_info[]` and installs the layers; `--zram-disable` gives the stock view |
@@ -36,6 +36,17 @@ time, and `/proc/PID/pagemap` read right before the dump.
 | `linux.zram.Devices` against the guest's `mm_stat` | same-filled 2,505, huge 2,489, compressed bytes 14,069,802, pool 3,790 pages (15,523,840 bytes): all equal |
 | `linux.zram.Coverage --pid 7595` | 12,288 of 12,288 swapped pages recovered (100%) |
 | `linux.vmaregexscan.VmaRegExScan --pid 7595 --pattern 'ZRAMGT\|zram-smoke-6.8\|'` (an unmodified core plugin) | 4,823 hits stock (`--zram-disable`), **12,291 hits** with the layer: +7,468, of which 7,466 are the swapped marker pages that carry the header |
+
+Sample `A-6.8` (lab): same kernel, three zram swap devices at equal priority, lzo-rle / lz4 / zstd,
+16,384 marker pages.
+
+| Check | Result |
+|---|---|
+| Marker pages verified by SHA-256 | **16,384 / 16,384** (12,260 swapped, 4,124 resident) |
+| per device | lzo-rle 4,137 / 4,137, lz4 4,049 / 4,049, zstd 4,074 / 4,074 |
+| zsmalloc objects | 9,195, all V1; 129 span two pages |
+| swap cache | looked up for every swapped page: 0 hits (the marker was idle) |
+| Swapped pages read through the process layer | 508 to 587 pages/s |
 
 ### Decompression speed
 
@@ -60,7 +71,9 @@ process against the previous version (3,056 to 4,623 pages/s on all pages).
 
 - Kernels other than 6.8 (6.1, the 6.17 HWE kernel with zpdesc and the V2 encoding, 7.x): unit-tested
   on synthetic kernels only.
-- lz4 and zstd zram devices, recompression (priority bits), written-back pages, swap cache.
+- Recompression (priority bits): impossible on Ubuntu 6.8 (`CONFIG_ZRAM_MULTI_COMP` off); unit-tested only.
+- Written-back pages and a swap cache hit on a real image (both unit-tested on synthetic kernels).
+- Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts): unit-tested only.
 - `--save-config` / `-c` round trip of the replaced layer.
 
 ## How a swapped page is read
@@ -90,10 +103,10 @@ The ISF must include zram.ko's types (zram is a module):
 
 ## Tests
 
-`python -m pytest` (no image needed): 658 tests, about 19 s. They cover the codecs (581 vectors from
-real compressors), swap PTEs, six synthetic kernel eras (5.15, 6.1, 6.8, 6.12, 6.18, 7.x: flag layouts,
+`python -m pytest` (no image needed): 676 tests, 19 to 53 s depending on machine load. They cover the codecs (581 vectors from
+real compressors), swap PTEs, nine synthetic kernel eras (5.15, 6.1, 6.8, 6.12, 6.14, 6.18, 7.x, and 46-bit 6.8 / 6.12 builds: flag layouts,
 table entry layouts, obj encodings, spanning / huge / same-filled / written-back slots), the layers and
-the automagic on a synthetic kernel with real page tables, and raw values taken from the real 6.8
+the automagic and the swap cache (XArray, large folios) on a synthetic kernel with real page tables, and raw values taken from the real 6.8
 image. `ruff check` and `ruff format --check` are clean.
 
 ## Prior work
