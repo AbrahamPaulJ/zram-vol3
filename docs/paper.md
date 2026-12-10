@@ -129,7 +129,7 @@ This work contributes:
    an XArray walker that keeps swap value entries and large (multi-index) entries, and plugins that
    list and rebuild the files (sections 4.9 and 6.8).
 7. A slot owner index that attributes every used zram slot to a process and virtual address or to
-   a shmem file and page index, with the memory cgroup from `swap_cgroup` in each kernel's layout,
+   a shmem file and page index, with the memory cgroup from `swap_cgroup` in each kernel's layout (6.1 to 7.1),
    and YARA over every slot with those owners (sections 4.10 and 6.9).
 
 ## 2 Background
@@ -196,7 +196,8 @@ points back to the same `gendisk`. Both symbols are static in `mm/swapfile.c` bu
 Between swap-out and swap-in a page may also sit in the swap cache, which is keyed by swap entry.
 At v6.8 it is a set of address spaces, one per 64 MiB of each swap area:
 `swap_address_space(e)` is `&swapper_spaces[swp_type(e)][swp_offset(e) >> 14]` [K-SWAPH-MM]. From
-6.18 the cache is a *swap table*: 512 entries per swap cluster, each holding a folio pointer, a
+6.18 the cache is a *swap table*: one entry per slot of a swap cluster (`SWAPFILE_CLUSTER`, 512
+with `CONFIG_THP_SWAP`, else 256), each holding a folio pointer, a
 shadow value or nothing (commit 8578e0c00dcf, Kairui Song) [K-SWAPTABLE]; from 7.1 an entry holds a
 PFN instead of a pointer (commit 62629ae49baa) [K-SWAPTABLE71]. zram changes how often the swap
 cache matters. Its queue is flagged
@@ -239,7 +240,8 @@ not change how the page is read. They do change the bit positions of every flag 
 which is why the reader takes every flag value from the ISF rather than from a table.
 
 The algorithm names live in `struct zram`: as `char compressor[]` up to Linux 6.1 and as
-`const char *comp_algs[]` (primary first, `ZRAM_MAX_COMPS` = 4 entries) from 6.2 (commit
+`const char *comp_algs[]` (primary first; `ZRAM_MAX_COMPS` entries, 4 with
+`CONFIG_ZRAM_MULTI_COMP`, else 1, as on every sample kernel) from 6.2 (commit
 7ac07a26dea7, "zram: preparation for multi-zcomp support") [K-MULTICOMP].
 
 ### 2.4 zsmalloc
@@ -284,7 +286,9 @@ types, so they cannot come from the ISF. With 40 PFN bits:
 | V3 | 7.3 and later | `(pfn << 24) \| (class << 15) \| index` (`ZS_OBJ_CLASS_BITS` = `CLASS_BITS + 1` = 9) | 9909b088b1f0, "mm/zsmalloc: encode class index in obj value for lockless class lookup", Wenchao Hao [K-ZS-V3] |
 
 The 15 index bits of V3 are our arithmetic from the macros at master, not a value stated in the
-source. On a kernel built without `CONFIG_X86_5LEVEL` (possible before 6.16), the same formulas
+source. The class bits exist only when the PFN shift leaves room for them (`#if BITS_PER_LONG >=
+64 && ZS_OBJ_PFN_SHIFT >= ...`, else 0 class bits); on x86_64 the condition holds for every
+allowed `CONFIG_ZSMALLOC_CHAIN_SIZE`. On a kernel built without `CONFIG_X86_5LEVEL` (possible before 6.16), the same formulas
 apply with 34 PFN bits, so V1 has 29 index bits.
 
 Separately, Linux 6.14 converted zsmalloc's use of `struct page` to a dedicated memory descriptor,
@@ -321,7 +325,7 @@ length is in the slot flags.
   patch series, lz4 (fb4f644ee8da). Pages
   compressed with a dictionary cannot be decoded without the dictionary bytes.
 - **deflate** (raw deflate; zram backend from 6.12, commit 84112e314f69) and **842** are also
-  selectable. `CONFIG_ZRAM_DEF_COMP` offers lzo-rle (the default), lzo, lz4, lz4hc, zstd, deflate
+  selectable. `CONFIG_ZRAM_DEF_COMP` offers lzo-rle (the Kconfig default), lzo, lz4, lz4hc, zstd, deflate
   and 842 on current kernels.
 
 ### 2.6 What changes between kernel versions
@@ -331,9 +335,9 @@ Read from `drivers/block/zram/zram_drv.h`, `mm/zsmalloc.c` and `mm/swap.h` at ea
 
 | Item | 5.15 | 6.1 | 6.8 | 6.12 | 6.14 | 6.18 | master (7.4-rc) |
 |---|---|---|---|---|---|---|---|
-| `zram_table_entry` | `union {handle; element}`, `unsigned long flags` | same | same | union, `unsigned int flags`, `spinlock_t lock` | `handle` only, `unsigned int flags`, lock | `handle`, `unsigned long flags`, `lockdep_map` (6.15) | `handle`, union of `__lock` and `attr` (`u32 flags`) (7.0) |
+| `zram_table_entry` | `union {handle; element}`, `unsigned long flags` | same | same | union, `unsigned int flags`, `spinlock_t lock` | `handle` only, `unsigned int flags`, lock | `handle`, `unsigned long flags`, `lockdep_map` (6.15) | `handle`, union of `__lock` and `attr` (`u32 flags`) (7.0); `dep_map` dropped (7.3) |
 | `ZRAM_FLAG_SHIFT` | 24 | 13 | 13 | 13 | 13 | 13 | 13 |
-| Flags after the shift | LOCK, SAME, WB, UNDER_WB, HUGE, IDLE | same | + INCOMPRESSIBLE, COMP_PRIORITY_BIT1/2 | LOCK removed | UNDER_WB removed, PP_SLOT added (6.13) | ENTRY_LOCK added (6.15) | same |
+| Flags after the shift | LOCK, SAME, WB, UNDER_WB, HUGE, IDLE | same | + INCOMPRESSIBLE (6.2), COMP_PRIORITY_BIT1/2 (6.2) | LOCK removed | UNDER_WB removed, PP_SLOT added (6.13) | ENTRY_LOCK added (6.15) | same |
 | Algorithm names | `char compressor[]` | same | `comp_algs[]` (6.2) | same | same | same | same |
 | zsmalloc `obj` | V1 | V1 | V1 | V2 (6.9) | V2 | V2 | V3 (7.3) |
 | Next page of a zspage | `page->freelist` | `page->index` (5.17) | same | same | `zpdesc->next` | same, on `__folio_index` (6.16) | same |
@@ -375,27 +379,38 @@ Each statement below is limited to what its source says (all checked 2026-12-11)
 - **Fedora** made swap on zram the default in Fedora 33, initially "a size equal to 50% RAM, but
   capped to 4 GiB" [FEDORA-ZRAM]; Fedora 34 raised this to the size of RAM, capped at 8 GiB
   [FEDORA-ZRAM34]. Fedora sets the size through `zram-generator` and does not set an algorithm, so
-  the kernel default applies; user reports show `lzo-rle` on Fedora 41 [FEDORA-LZORLE].
+  the kernel default applies; Fedora's kernel configuration selects `lzo-rle` [FEDORA-KCONFIG].
 - **systemd zram-generator** [ZRAM-GEN] defaults to a device of `min(ram / 2, 4096)` MiB at swap
   priority 100, and leaves the algorithm to the kernel ("If unset, none will be configured and the
   kernel's default will be used").
 - **ChromeOS** configures zram swap in its `swap_management` service, with a default device size
-  of twice the memory size and optional recompression and writeback [CHROMEOS-ZRAM].
+  of twice the memory size; writeback and recompression are enabled by default ("Start from M126,
+  we enable recompression with lz4 as default compression algorithm") [CHROMEOS-ZRAM].
 - **Android** documents zRAM as "a partition of RAM used for swap space. Everything is compressed
   when placed into zRAM" [ANDROID-MEM], and its platform documentation covers zram writeback and,
   from Android 17, a memory management daemon that configures zram [ANDROID-ZRAMWB] [ANDROID-MMD].
 - **Pop!_OS** enables zram by default since January 2023 [POPOS-ZRAM]. **Bazzite** ships a
   `zram-generator` configuration with `zstd` [BAZZITE-ZRAM]. Arch's `archinstall` offers zram swap
-  with `zstd` [ARCHINSTALL].
+  with `zstd` [ARCHINSTALL], and Arch's kernel defaults to `zstd` [ARCH-KCONFIG].
 - **Ubuntu** does not enable zram by default as of the 26.04 discussion [UBUNTU-ZRAM]; Debian
   packages `zram-tools`. On these systems zram appears when an administrator configures it.
 
-The kernel's own default algorithm for a new zram device is set by `CONFIG_ZRAM_DEF_COMP`; it has
-been `lzo-rle` since Linux 5.1 (commit ce82f19fd580, "zram: default to lzo-rle instead of lzo",
-Dave Rodgman) [K-LZORLE-DEF]. Distribution tooling may override it, and a device's
-`comp_algorithm` attribute can be changed before the device is initialised. In practice, then,
-LZO-RLE is the format an analyst meets most often, and it is the one a general LZO library does not
-decode (section 2.5).
+The kernel's default algorithm for a new zram device has been `lzo-rle` since Linux 5.1 (commit
+ce82f19fd580, "zram: default to lzo-rle instead of lzo", Dave Rodgman), as a constant in
+`zram_drv.c` [K-LZORLE-DEF]; since 5.11 a kernel build chooses it with `CONFIG_ZRAM_DEF_COMP`, and
+distributions differ. Tooling may override it, and a device's `comp_algorithm` attribute can be
+changed before the device is initialised. The kernel configurations of the systems above:
+
+| System | Default algorithm | `CONFIG_ZRAM_MULTI_COMP` (recompression) | Writeback | Source |
+|---|---|---|---|---|
+| Fedora (rawhide) | lzo-rle (`CONFIG_ZRAM_DEF_COMP_LZORLE=y`) | y | `CONFIG_ZRAM_WRITEBACK=y` | [FEDORA-KCONFIG] |
+| Arch Linux | zstd (`CONFIG_ZRAM_DEF_COMP="zstd"`) | y | `CONFIG_ZRAM_WRITEBACK=y` | [ARCH-KCONFIG] |
+| ChromeOS | lz4 from M126 (`swap_tool.cc`) | recompression enabled by default | enabled by default | [CHROMEOS-ZRAM] |
+
+All our samples have recompression and writeback off (`CONFIG_ZRAM_MULTI_COMP` is not set on the
+three sample kernels, and no backing device is configured), while both are in the default kernel
+configuration of Fedora and Arch and enabled by default on ChromeOS. Those paths have not met a
+real image (section 7.3).
 
 ## 3 Related work
 
@@ -413,8 +428,8 @@ operations per second on a Core i7, where one operation is the compression and d
 4 KiB page, and concluded that "pure Python is a poor choice" for computationally intensive
 analysis. The paper supports LZO only and does not mention zram or zsmalloc. Of the code, the Mac
 plugin is in the archived Volatility 2 repository (`volatility/plugins/mac/compressed_swap.py`,
-committed 2015-07-27); the `volatility/plugins/linux` directory there contains no compressed-swap
-plugin and no `linux_dump_maps`, so the Linux plugins do not appear to have been released in the
+committed 2015-07-27); the `volatility/plugins/linux` directory there has the stock
+`linux_dump_map`, with no zswap lookup in it, and no compressed-swap plugin, so the Linux plugins do not appear to have been released in the
 public tree (checked 2026-12-11; other forks not checked) [VOL2].
 
 **crash** [CRASH]. The kernel crash-dump analyser reads user pages swapped to zram in a vmcore.
@@ -710,7 +725,11 @@ through `mem_cgroup_idr` (an IDR, index plus `idr_base`) on 6.1 and 6.8, through
 Fedora's 6.19 and through the XArray `mem_cgroup_private_ids` on 7.0 [K-MEMCG]; the candidate is
 accepted only if its own `id` field equals the id, and the path is built from
 `css.cgroup->kn` up the `kernfs_node` parents (`parent`, or `__parent` on 7.0). The cgroup is
-read for every used slot, with or without the owner walks (`--no-owners`).
+read for every used slot, with or without the owner walks (`--no-owners`). The cgroup column
+works on 6.1 to 7.1 only: 7.2 removed `mm/swap_cgroup.c` and `swap_cgroup_ctrl` (commit
+4e8e1c498de9, Kairui Song, "mm/memcg: remove no longer used swap cgroup array"; the id now lives
+in the swap cluster records) [K-SWAPCGROUP-RM]. Without the `swap_cgroup_ctrl` symbol the reader
+reports the column as not available.
 
 **YARA over slots.** `linux.zram.YaraScan` takes the stock `yarascan` options, decodes each
 readable slot and scans it as one 4 KiB buffer, then prints each hit once per owner, with the
@@ -854,6 +873,7 @@ The current Ubuntu HWE kernel when B was made was 7.0.0-44, for which no debug s
 been published yet, so B uses 7.0.0-43. None of the three kernel builds sets
 `CONFIG_ZRAM_MULTI_COMP`, so recompression could not be exercised on a real image; the
 recompression priority bits are zero in every sample and that path is covered by unit tests only.
+Fedora and Arch build their kernels with it (section 2.7).
 
 Lab samples (A, B, C) are made the same way:
 
@@ -952,16 +972,15 @@ did not hold elsewhere.
 3. **Version from the symbols, not the image.** The kernel version that orders the zsmalloc
    encodings is now taken first from the ISF's own `linux_banner`, which describes exactly the
    kernel whose types are in use, then from the image banner, then from structure layouts
-   (`struct zpdesc` implies 6.14 or later; the length of `size_class.fullness_list` separates 6.1
-   and earlier from 6.2 and later). It still only orders the attempts; the object header check
+   (`struct zpdesc` implies 6.14 or later; the length of `size_class.fullness_list`, 4 lists or 12
+   groups, separates 6.3 and earlier from 6.4 and later). It still only orders the attempts; the object header check
    decides.
 4. **The swap cache moved.** 7.0 has no `swapper_spaces` symbol: since 6.18 the swap cache is the
    per-cluster swap table (section 2.2). The reader now chooses the scheme from the ISF and, for
    the swap table, accepts a folio only if the folio's own `swap` field names the same type and
    covers the offset, so a wrong cluster size gives no hit rather than a wrong page. On B the swap
-   tables are live but hold no folios: their entries are shadows (5,119, 5,119 and 4,641 on the
-   three devices, equal to the used-slot counts that `linux.swap.Areas` reports) or empty. The
-   folio path is therefore covered by unit tests only.
+   tables are live but hold no folios: every entry is a shadow or empty. The folio path is
+   therefore covered by unit tests only.
 
 Once these four were fixed, B and C passed with no other change. The 7.0 table entry (`handle`
 plus an anonymous union holding a 32-bit `flags`), the same-filled word stored in `handle`,
@@ -1232,10 +1251,10 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   excludes Android phones, the largest zram population, until that support exists. The zram and
   zsmalloc readers are architecture-neutral apart from `MAX_POSSIBLE_PHYSMEM_BITS` and the vmemmap
   base.
-- **5-level paging.** Volatility 3 2.28.2 translates only 4-level page tables. Since 6.16, 5-level
-  paging support is built into every x86_64 kernel (commit 7212b58d6d71 removed
-  `CONFIG_X86_5LEVEL`) [K-5LEVEL], and the paging depth is chosen at boot: a kernel on a CPU with
-  LA57 uses 5-level paging unless booted with `no5lvl`. Such images cannot be analysed by
+- **5-level paging.** Volatility 3 2.28.2 translates only 4-level page tables. On any LA57 CPU, a
+  kernel built with 5-level support (the distribution default for years, and every kernel from
+  6.16, when commit 7212b58d6d71 removed `CONFIG_X86_5LEVEL` [K-5LEVEL]) uses 5-level paging
+  unless booted with `no5lvl`. Such images cannot be analysed by
   Volatility 3 at all, with or without this work. The sample guests run on a host without LA57.
 - **Kernels built without `CONFIG_X86_5LEVEL`.** Before 6.16 the option could be off, which
   changes `MAX_POSSIBLE_PHYSMEM_BITS` from 52 to 46 and therefore the zsmalloc `obj` layout
@@ -1251,9 +1270,12 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
 - **Newest kernels.** From 7.0 the slot entry is a `handle` plus a union holding a 32-bit `flags`;
   from 7.3 zsmalloc uses the V3 `obj` encoding. The 7.0 slot entry, `zpdesc` and the swap table
   have been run against a real image (sample B, section 6.3). The V3 encoding, the 7.1 swap table
-  with PFN entries and the 5.15 slot layout are covered only by synthetic tests; so are recompression
-  (`CONFIG_ZRAM_MULTI_COMP` is off in all three sample kernels) and written-back slots (none of the
-  samples holds one).
+  with PFN entries and the 5.15 slot layout are covered only by synthetic tests.
+- **Recompression and writeback.** Covered only by synthetic tests: `CONFIG_ZRAM_MULTI_COMP` is
+  off in all three sample kernels and no sample has a backing device, so no slot carries a
+  recompression priority or is written back. Both are in the default kernel configuration of
+  Fedora and Arch and enabled by default on ChromeOS (section 2.7), so an image from those systems
+  exercises paths no real image has tested here.
 
 ### 7.4 Memory not reached through PTEs
 
@@ -1290,6 +1312,9 @@ Each item below has unit tests on a synthetic kernel, but no sample contains it:
 - SysV shared memory and shared anonymous memory with swapped pages;
 - shmem pages on a disk swap device, and written-back zram slots under a shmem file;
 - Fedora's `mem_cgroup_ids` (6.19), until a Fedora sample exists.
+
+The cgroup column of `Slots` and `YaraScan` covers 6.1 to 7.1 only: from 7.2 the kernel has no
+`swap_cgroup_ctrl` (section 4.10, commit 4e8e1c498de9) and the column is `NotAvailable`.
 
 Also not covered: a YARA hit inside a shmem file (sample D has none, and no rule was run over a
 probe image; the owner columns of such a hit come from the same index that section 6.9 checked on
@@ -1479,6 +1504,8 @@ Linux kernel sources:
   https://elixir.bootlin.com/linux/v6.8/source/include/linux/xarray.h
 - [K-SWAPCGROUP] `mm/swap_cgroup.c` at v6.8 and v7.0 (`swap_cgroup_ctrl`, the page-array and flat
   layouts). https://elixir.bootlin.com/linux/v7.0/source/mm/swap_cgroup.c
+- [K-SWAPCGROUP-RM] Kairui Song. mm/memcg: remove no longer used swap cgroup array. Commit
+  4e8e1c498de9 (first in v7.2).
 - [K-MEMCG] `mm/memcontrol.c` and `include/linux/memcontrol.h` at v6.8 and v7.0 (`mem_cgroup_idr`,
   `mem_cgroup_private_ids`); `struct kernfs_node` member names from the 7.0 ISF. https://elixir.bootlin.com/linux/v7.0/source/mm/memcontrol.c
 - [K-PAGEMAP] Linux v6.8, `Documentation/admin-guide/mm/pagemap.rst` (bits 0 to 4 swap type,
@@ -1517,9 +1544,12 @@ Other sources:
   https://fedoraproject.org/wiki/Changes/SwapOnZRAM
 - [FEDORA-ZRAM34] Fedora Project. Changes/Scale ZRAM to full memory size (Fedora 34).
   https://fedoraproject.org/wiki/Changes/Scale_ZRAM_to_full_memory_size
-- [FEDORA-LZORLE] Fedora Discussion. zram zstd algorithm is overriden by lzo after kernel v6.12.5
-  update (user report, December 2024).
-  https://discussion.fedoraproject.org/t/zram-zstd-algorithm-is-overriden-by-lzo-after-kernel-v6-12-5-update/140498
+- [FEDORA-KCONFIG] Fedora Project. Kernel package, `kernel-x86_64-fedora.config` (rawhide;
+  `CONFIG_ZRAM_DEF_COMP_LZORLE`, `CONFIG_ZRAM_MULTI_COMP`, `CONFIG_ZRAM_WRITEBACK`).
+  https://src.fedoraproject.org/rpms/kernel/blob/rawhide/f/kernel-x86_64-fedora.config
+- [ARCH-KCONFIG] Arch Linux. `linux` package, `config.x86_64` (`CONFIG_ZRAM_DEF_COMP`,
+  `CONFIG_ZRAM_MULTI_COMP`, `CONFIG_ZRAM_WRITEBACK`).
+  https://gitlab.archlinux.org/archlinux/packaging/packages/linux/-/blob/main/config.x86_64
 - [ZRAM-GEN] systemd. zram-generator.conf(5).
   https://github.com/systemd/zram-generator/blob/main/man/zram-generator.conf.md
 - [CHROMEOS-ZRAM] Chromium OS. `platform2/swap_management/swap_tool.cc`.

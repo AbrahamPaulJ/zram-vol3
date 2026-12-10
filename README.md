@@ -75,8 +75,9 @@ vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemPages --pid 15
 `linux.zram.Slots` reads every used slot of every zram device without starting from a process and
 names its owner: the process and virtual address whose swap PTE points at it, or the shmem file
 and page index whose XArray holds it, and the memory cgroup the slot was charged to (`swap_cgroup`,
-in the layouts of 6.1 to 7.0 and Fedora's `mem_cgroup_ids`). `linux.zram.YaraScan` runs a YARA rule
-over every slot and prints each hit with that owner. `tools/check_owners.py`
+in every layout from 6.1 on, and Fedora's `mem_cgroup_ids`; 7.2 removed `swap_cgroup_ctrl` in commit
+4e8e1c498de9, so from 7.2 the cgroup column is `NotAvailable`). `linux.zram.YaraScan` runs a YARA
+rule over every slot and prints each hit with that owner. `tools/check_owners.py`
 (`results/check_owners_*.json`):
 
 | Image | Swapped truth pages with the right owner | Slot SHA-256 = fill time | cgroup of those slots |
@@ -295,15 +296,18 @@ every output line (`results/side_effects.json`):
 | zram slot decoding | Compressed, same-filled, huge, written back, empty; flag bits and `ZRAM_FLAG_SHIFT` come from `enum zram_pageflags` in the ISF; recompression priority selects the algorithm |
 | Layers and automagic | `ZramSwapLayer`; `ZramIntel32e` / `LinuxZramIntel32e`; the `LinuxZramSwap` automagic finds zram swap areas from `swap_info[]` and installs the layers; process layers inherit them; `--save-config` / `-c`, `-r json` and volshell work with it |
 | shmem, tmpfs and memfd files | Every shmem superblock (`super_blocks`, `s_type == &shmem_fs_type`, including the internal `shm_mnt`) and `shmem_swaplist`; an XArray walker that keeps swap value entries and folds sibling slots into large entries (order 9 on 7.0); page j of a swap entry read through the zram layer at offset + j, swap cache first; paths from dentries plus `linux.mountinfo` (tmpfs inode numbers repeat across mounts, so files are keyed by inode address) |
-| Slot owners | Swap PTEs of every task with an `mm` (each `mm` once) and swap entries of every shmem file; cgroup from `swap_cgroup_ctrl` in both layouts (page array up to 6.13, flat array from 6.14), id mapped through `mem_cgroup_idr`, `mem_cgroup_ids` (Fedora) or `mem_cgroup_private_ids` (7.0) and checked against `mem_cgroup.id` |
+| Slot owners | Swap PTEs of every task with an `mm` (each `mm` once) and swap entries of every shmem file; cgroup from `swap_cgroup_ctrl` in both layouts (page array up to 6.13, flat array from 6.14 until 7.2 removed it), id mapped through `mem_cgroup_idr`, `mem_cgroup_ids` (Fedora) or `mem_cgroup_private_ids` (7.0) and checked against `mem_cgroup.id` |
 | Plugins | `linux.swap.Areas`, `linux.zram.Devices`, `linux.zram.Pages`, `linux.zram.Coverage`, `linux.zram.Slots` (2.0.0, owner columns), `linux.zram.ShmemFiles`, `linux.zram.ShmemPages`, `linux.zram.YaraScan` (offered when yara-python or yara-x imports, as stock `yarascan`) |
 
 ## Still needs a real image
 
-- Recompression (priority bits): none of the three kernel builds sets `CONFIG_ZRAM_MULTI_COMP`;
-  unit-tested only.
-- Written-back pages and a swap cache hit on a real image (both unit-tested on synthetic kernels; on
-  real images only the "not in the swap cache" case occurs).
+- Recompression and writeback: all our samples have both off (none of the three kernel builds sets
+  `CONFIG_ZRAM_MULTI_COMP`, and no sample has a backing device); unit-tested only. These are the
+  defaults elsewhere: Fedora's and Arch's kernel configs set `CONFIG_ZRAM_MULTI_COMP=y` and
+  `CONFIG_ZRAM_WRITEBACK=y` (Arch also defaults to zstd), and ChromeOS enables recompression (lz4)
+  and writeback by default (paper, "Where zram is deployed").
+- A swap cache hit on a real image (unit-tested on synthetic kernels; on real images only the "not
+  in the swap cache" case occurs).
 - Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), 5.15, and 7.3 or later:
   unit-tested only.
 - shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
