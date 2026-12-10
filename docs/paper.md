@@ -199,7 +199,9 @@ At v6.8 it is a set of address spaces, one per 64 MiB of each swap area:
 6.18 the cache is a *swap table*: one entry per slot of a swap cluster (`SWAPFILE_CLUSTER`, 512
 with `CONFIG_THP_SWAP`, else 256), each holding a folio pointer, a
 shadow value or nothing (commit 8578e0c00dcf, Kairui Song) [K-SWAPTABLE]; from 7.1 an entry holds a
-PFN instead of a pointer (commit 62629ae49baa) [K-SWAPTABLE71]. zram changes how often the swap
+PFN instead of a pointer, `PFN << 2 | 0b10` under a 4-bit swap count, and the swap header slot
+holds `SWP_TB_BAD` (commit 62629ae49baa) [K-SWAPTABLE71]. A folio pointer is 8-byte aligned, so
+the two forms cannot be confused. zram changes how often the swap
 cache matters. Its queue is flagged
 synchronous, so its swap area gets `SWP_SYNCHRONOUS_IO` [K-SWAPFILE], and `do_swap_page` skips
 the swap cache entirely when the entry has a single user: it allocates a fresh page, reads it
@@ -223,8 +225,9 @@ waste zram_table_entry flags bits"). A slot is in one of these states:
   the common case). Nothing is allocated; the word is stored in the entry itself: in an `element`
   member that shares a union with `handle` up to 6.13, and in `handle` itself from 6.14, when the
   union was removed (commit b4444a849f18).
-- **huge** (`ZRAM_HUGE`, or stored size equal to the page size): the page did not compress below a
-  threshold and is stored uncompressed.
+- **huge** (stored size equal to the page size, flagged `ZRAM_HUGE`): the page did not compress
+  below a threshold and is stored uncompressed. The kernel's read path (`zram_read_from_zspool`)
+  decides by the size alone, and so does the reader; the flag is only reported.
 - **written back** (`ZRAM_WB`, since Linux 4.14 with `CONFIG_ZRAM_WRITEBACK`): the page was moved
   to a backing block device; the handle field then holds a block index on that device, not a
   memory object [K-ZRAMWB].
@@ -366,7 +369,8 @@ hard-coded, each with the value of the kernel source named (all files under `plu
 | Generic `SWP_TYPE_SHIFT` | 58 (`BITS_PER_XA_VALUE` 63 minus `MAX_SWAPFILES_SHIFT` 5) | `include/linux/swapops.h` | `xarray.py`, `swapcache.py` |
 | `ZRAM_COMP_PRIORITY_MASK` | 0x3 | `drivers/block/zram/zram_drv.h` | `zram.py` |
 | `MINORBITS` | 20 | `include/linux/kdev_t.h` | `shmem.py` |
-| swap cgroup id size | 2 bytes (`unsigned short id` up to 6.13, the ISF's `struct swap_cgroup` size when present; two ids per `atomic_t` from 6.14) | `mm/swap_cgroup.c` | `owners.py` |
+| 7.1+ swap table entry (`SWP_TB_PFN_MARK`, `SWP_TB_PFN_MARK_BITS`, `SWP_TB_COUNT_BITS`, `SWP_TB_BAD`) | `0b10` in the low 2 bits, PFN above, swap count in the top 4 bits (`min(4, BITS_PER_LONG - SWP_TB_PFN_BITS)` on x86_64), `~0UL << 3` | `mm/swap_table.h` (v7.1) | `swapcache.py` |
+| swap cgroup id size (`MEMCG_ID_SIZE`) | 2 bytes (`unsigned short id`; two ids per `atomic_t` from 6.14) | `mm/swap_cgroup.c` | `owners.py` |
 
 All are correct for the kernel versions this work covers. A change to the zsmalloc values would
 make object verification fail (section 5.2) rather than return a wrong page; a change to the swap
@@ -563,6 +567,16 @@ swap type. `read(offset, length, pad)` serves each page from an LRU cache of dec
 - written back, empty, or any decoding failure: raise `InvalidAddressException` (or return zeros
   only when the caller asked for `pad=True`, which is the framework's contract for every layer).
 
+The swap cache comes first. Up to 6.17 the lookup is `xa_load` on the address space's XArray,
+reimplemented one slot read per level (`xarray.load`): a sibling slot is replaced by the slot it
+names, and retry and zero entries read as empty, never as a slot number. From 6.18 it is the swap
+table entry of the slot's cluster, a folio pointer (6.18 to 7.0) or a PFN entry (7.1 and later),
+accepted only when the folio's own `swap` field names the same swap type and covers the offset.
+A folio found either way is used only if its `PG_uptodate` flag is set (the bit number comes from
+`enum pageflags` in the ISF): during swap-in the kernel adds the folio to the swap cache before
+the read into it completes, and such a folio does not hold the page yet, while the zram slot
+still does. The layer then reads the slot instead and counts the folio (`SwapCache.not_uptodate`).
+
 `is_valid()` answers from the swap cache and the slot table alone (state and algorithm
 availability), without decompressing, so validity checks stay cheap. The price is that a
 compressed slot whose zsmalloc lookup or decompression fails passes `is_valid()` and then raises
@@ -616,18 +630,32 @@ and write files only through `self.open()` under `--dump`.
 | Plugin | One row per | Purpose |
 |---|---|---|
 | `linux.swap.Areas` | swap area in `swap_info[]` | type, `swap_info_struct` address, device, file, whether zram, `struct zram` address, priority, pages, used pages, flags |
-| `linux.zram.Devices` | zram device | swap type, device, `struct zram` address, disk size, primary and recompression algorithms, slots, pages stored, same-filled, huge, written back, compressed bytes, pool pages |
+| `linux.zram.Devices` (2.0.0) | zram device | swap type, device, `struct zram` address, disk size, primary algorithm, one column per recompression priority (1 to 3), slots, pages stored, same-filled, huge, written back, compressed bytes, pool pages |
 | `linux.zram.Pages` | swapped PTE of each selected process | PID, command, virtual address, swap type and offset, slot state, algorithm, compressed size, handle, object PFN and index, obj encoding, SHA-256 of the decoded page; `--dump` writes each page |
 | `linux.zram.Coverage` | process | resident, swapped, recovered (and of those compressed, same-filled, huge), in swap cache, zram unreadable, disk swap, special swap entries, other non-present, recovered as a percentage of swapped |
 | `linux.zram.Slots` (2.0.0) | used zram slot, independent of processes | swap type, device, slot, state, algorithm, compressed size, handle, SHA-256; owner kind, PID, command, virtual address, inode, file, file page, cgroup (section 4.10); `--dump`, `--no-owners` |
 | `linux.zram.YaraScan` | YARA hit in a used slot, per owner | the stock `yarascan` options; the owner columns of `Slots`, with the hit's own virtual address for a process owner |
-| `linux.zram.ShmemFiles` | regular file on any shmem superblock | superblock, mount point, inode, kind (tmpfs file, memfd, SysV shm, shared anonymous), path, unlinked, size, pages resident / swapped / recovered / in swap cache / unreadable, holes, on `shmem_swaplist`, holder PIDs, SHA-256 of the rebuilt file; `--dump`, `--pid`, `--path`, `--swapped` (section 4.9) |
-| `linux.zram.ShmemPages` | page of those files | index, source (resident, zram, swap cache, disk swap, unreadable), XArray entry order, swap type and offset, PFN, SHA-256 |
+| `linux.zram.ShmemFiles` (2.0.0) | regular file on any shmem superblock, plus a child row per further holder | superblock, mount point, inode, kind (tmpfs file, memfd, SysV shm, shared anonymous), path, unlinked, size, pages resident / swapped / recovered / in swap cache / unreadable, holes, on `shmem_swaplist`, holder PID, SHA-256 of the rebuilt file; `--dump`, `--pid`, `--path`, `--swapped` (section 4.9) |
+| `linux.zram.ShmemPages` (2.0.0) | page of those files | index, source (resident, zram, swap cache, disk swap, unreadable), XArray entry order, swap type and offset, PFN, SHA-256 |
 
 The counters of `linux.zram.Devices` are read from the device's own statistics in `struct zram`
 and from the zsmalloc pool, the same counters the kernel reports in `mm_stat`, so a comparison
 with the guest's `mm_stat` checks that the structures were found and read correctly. On all ten
 devices of samples A to D they are equal (section 6.3).
+
+Each column holds one typed fact: a list such as the recompression algorithms or the holders of
+a file becomes several columns or child rows, never a joined string. Selecting rows by value is
+left to the framework's `--filters`; the only selection options are those that skip work:
+`--pid` on the process plugins, `--no-owners`, and `--pid`, `--path` and `--swapped` on the shmem
+plugins, which are decided from the inode before any of its pages is read or decompressed. Dumped files are named through the framework's `sanitize_filename`, and
+the "File output" column reports the name the file handler kept.
+
+Everything the plugins share is a classmethod of one versioned class,
+`zram_support.utilities.ZramUtilities` (1.0.0), taking the context and the kernel module name
+first, as upstream's `LinuxUtilities` does: the zram devices and swap layers of a kernel, the
+pages of a task with their mapping kind, the shmem reader and holders, the owner index and the
+owner of a slot. Every `linux.zram` plugin declares a `VersionRequirement` on it, so another
+plugin can do the same and a change of any signature is a major version.
 
 `Pages` carries the raw evidence (handle, PFN, index, encoding) so that any decoded page can be
 re-derived by hand in `volshell`. `Slots` is the process-independent view, the counterpart of the
@@ -640,9 +668,26 @@ translation and a `LinuxSwapLayers` automagic. We did not need it because three 
 Volatility 3 already give an extension everything required: translation layers are looked up by
 name, so a layer can be replaced in place; process layers copy their parent's class; and
 `_mapping()` accepts translations into any layer. The cost is one mixin over two framework classes
-and a layer replacement inside an automagic, both through public interfaces. If the maintainers
-prefer the mixin design, the code moves upstream with the same requirement names
-(`swap_layers`) the Windows layers already use.
+and a layer replacement inside an automagic. Neither is done through public interfaces alone,
+and the framework surface the code depends on is listed here so a maintainer can judge it:
+
+- the mixin overrides `_translate` and calls `_translate_entry`, `_page_is_valid` and
+  `_page_size_in_bits` of the Intel class it extends (protected members, used as a subclass, as
+  `WindowsMixin` does);
+- the automagic copies the replaced layer's `_metadata`, so metadata a stacker passed in (such as
+  `os`) survives the replacement; the public `metadata` property would also fold in the
+  dependencies' metadata;
+- after installing, the automagic empties the symbol space's resolved-type cache by removing and
+  re-appending every symbol table in its original order (`SymbolSpace.remove` and `append`,
+  public methods). Reading `swap_info[]` and `struct zram` resolves those types and everything
+  they reach, and the symbol space keeps resolved templates for good, so a plugin that sets its
+  own object classes later (such as `linux.ip` with `NetSymbols.apply`) would otherwise get plain
+  structures and fail. The reset costs about 1 s per run; its risk is that any template another
+  automagic resolved before priority 45 is rebuilt on next use, which is the state the framework
+  is in before any type is read.
+
+If the maintainers prefer the mixin design, the code moves upstream with the same requirement
+names (`swap_layers`) the Windows layers already use, and these three points go away.
 
 ### 4.8 Failure handling
 
@@ -1251,10 +1296,12 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   authoritative (section 2.2). The layer checks the swap cache before zram. Where the ISF has the
   `swapper_spaces` symbol (up to 6.17) it walks the XArray of the address space for the entry; where
   `swap_cluster_info` has a `table` member (6.18 and later) it reads the swap table and accepts a
-  folio only if the folio's own `swap` field names the same type and covers the offset. The 7.1
-  table, which stores PFNs instead of folio pointers, is not decoded: such entries fail that check
-  and the page is read from zram, which is current unless the cached copy has since been modified
-  (possible only for a page shared by several processes). On samples A and C the XArray was
+  folio only if the folio's own `swap` field names the same type and covers the offset; the 7.1
+  table's PFN entries are decoded the same way (section 4.4). A folio whose `PG_uptodate` flag is
+  clear (a swap-in whose read has not completed) is not used; the page is read from zram, which
+  still holds it. An unknown table format fails the `swap` check and the page is read from zram,
+  which is current unless the cached copy has since been modified (possible only for a page
+  shared by several processes). On samples A and C the XArray was
   consulted for every swapped marker page and on B the swap table, with no hit in either case
   (section 6.4); a hit is covered by unit tests only. For zram, single-user pages bypass the swap
   cache entirely, so this case is limited to pages shared between processes or brought into the
@@ -1314,8 +1361,11 @@ a back-pointer; slots must be inside the device; the zspage magic, size class, o
 the 64-bit handle tag must all agree; the decompressor must consume the whole stream and produce
 exactly 4096 bytes. A version mismatch in the hard-coded zsmalloc macros produces verification
 failures, which are reported, not wrong pages; the swap PTE encoding (section 2.6) has no such
-check. <!-- PLACEHOLDER (review issue 9): swap cache folio PG_uptodate guard, text to come. -->
-An attacker with kernel write access can forge any of these
+check. A swap cache folio is used only when its `PG_uptodate` flag is set: the kernel adds a
+folio to the swap cache before the swap-in read fills it, and a dump taken in that window holds a
+folio whose bytes are not the page yet; the layer reads the zram slot instead (section 4.4). An
+ISF without `enum pageflags` cannot be checked this way, and the folio is then used as before,
+with a debug log line. An attacker with kernel write access can forge any of these
 structures, as with any memory forensics artefact; an attacker with only user-space control
 influences the page contents but not the slot table, handles or headers.
 

@@ -287,8 +287,10 @@ every output line (`results/side_effects.json`):
    `SwappedInvalidAddressException` (disk swap) or the original page fault (migration, hwpoison,
    device and marker entries).
 3. `ZramSwapLayer` checks the swap cache first (`swapper_spaces[type][offset >> 14]`, an XArray, or
-   on 6.18 and later the swap table of the slot's cluster), because a page there is the current
-   copy. Otherwise it reads `zram->table[offset]`.
+   on 6.18 and later the swap table of the slot's cluster, folio pointers to 7.0 and PFN entries
+   from 7.1), because a page there is the current copy, but only if the folio's `PG_uptodate` is
+   set: a folio whose swap-in read has not finished is not the page yet. Otherwise it reads
+   `zram->table[offset]`.
 4. Same-filled slots expand their 8-byte word; huge slots are stored raw; compressed slots go through
    zsmalloc (handle, obj, `struct page`, zspage, size class, object header check, second page if the
    object spans) and the device's algorithm.
@@ -307,7 +309,8 @@ every output line (`results/side_effects.json`):
 | Layers and automagic | `ZramSwapLayer`; `ZramIntel32e` / `LinuxZramIntel32e`; the `LinuxZramSwap` automagic finds zram swap areas from `swap_info[]` and installs the layers; process layers inherit them; `--save-config` / `-c`, `-r json` and volshell work with it |
 | shmem, tmpfs and memfd files | Every shmem superblock (`super_blocks`, `s_type == &shmem_fs_type`, including the internal `shm_mnt`) and `shmem_swaplist`; an XArray walker that keeps swap value entries and folds sibling slots into large entries (order 9 on 7.0); page j of a swap entry read through the zram layer at offset + j, swap cache first; paths from dentries plus `linux.mountinfo` (tmpfs inode numbers repeat across mounts, so files are keyed by inode address) |
 | Slot owners | Swap PTEs of every task with an `mm` (each `mm` once) and swap entries of every shmem file; cgroup from `swap_cgroup_ctrl` in both layouts (page array up to 6.13, flat array from 6.14 until 7.2 removed it), id mapped through `mem_cgroup_idr`, `mem_cgroup_ids` (Fedora) or `mem_cgroup_private_ids` (7.0) and checked against `mem_cgroup.id` |
-| Plugins | `linux.swap.Areas`, `linux.zram.Devices`, `linux.zram.Pages`, `linux.zram.Coverage`, `linux.zram.Slots` (2.0.0, owner columns), `linux.zram.ShmemFiles`, `linux.zram.ShmemPages`, `linux.zram.YaraScan` (offered when yara-python or yara-x imports, as stock `yarascan`) |
+| Swap cache | `swapper_spaces` XArray (a point lookup as `xa_load`: siblings resolved, retry and zero entries empty), the 6.18 swap table (folio pointers) and the 7.1 one (PFN entries); every hit checked against `folio->swap` and `PG_uptodate` |
+| Plugins | `linux.swap.Areas`, `linux.zram.Devices` (2.0.0), `linux.zram.Pages`, `linux.zram.Coverage`, `linux.zram.Slots` (2.0.0, owner columns), `linux.zram.ShmemFiles` (2.0.0), `linux.zram.ShmemPages` (2.0.0), `linux.zram.YaraScan` (offered when yara-python or yara-x imports, as stock `yarascan`). One typed fact per column (a list becomes columns or child rows). Shared helpers are classmethods of the versioned `ZramUtilities` (1.0.0), which every plugin requires |
 
 ## Still needs a real image
 
@@ -316,8 +319,9 @@ every output line (`results/side_effects.json`):
   defaults elsewhere: Fedora's and Arch's kernel configs set `CONFIG_ZRAM_MULTI_COMP=y` and
   `CONFIG_ZRAM_WRITEBACK=y` (Arch also defaults to zstd), and ChromeOS enables recompression (lz4)
   and writeback by default (paper, "Where zram is deployed").
-- A swap cache hit on a real image (unit-tested on synthetic kernels; on real images only the "not
-  in the swap cache" case occurs).
+- A swap cache hit on a real image, the 7.1 swap table's PFN entries and a folio caught before
+  `PG_uptodate` (unit-tested on synthetic kernels; on real images only the "not in the swap cache"
+  case occurs).
 - Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), 5.15, and 7.3 or later:
   unit-tested only.
 - shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
@@ -385,7 +389,8 @@ the shmem and owner code: the XArray walker (value and folio entries, sibling or
 levels, corrupt nodes; 9 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
 files in the three `shmem_inode_info` layouts and every page source (29), and both `swap_cgroup`
 layouts, the cgroup id maps and the process owner index (7).
-`ruff check` and `ruff format --check` are clean.
+`ruff check` and `ruff format --check` are clean under upstream volatility3's settings (line
+length 88, its lint set plus import order, bugbear and no prints).
 
 ## Prior work
 

@@ -9,6 +9,7 @@
   "6.17": "kernel version (Ubuntu HWE)",
   "6.18": "kernel version (swap table)",
   "7": "kernel series 7.x",
+  "7.1": "kernel version (swap table stores PFNs)",
   "7.2": "kernel version (obj encoding V2 ends)",
   "7.3": "kernel version (obj encoding V3 starts)",
   "24.04": "Ubuntu release",
