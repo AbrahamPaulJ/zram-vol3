@@ -31,7 +31,8 @@ def main() -> None:
     lzo_sources = [name for name in streams if "lzo" in name]
 
     sys.path.insert(0, os.path.join(ROOT, "tests"))
-    import synthetic  # noqa: E402
+    import conftest  # noqa: F401  (puts the plugin directory on the volatility3.plugins path)
+    import synthetic
 
     started = time.perf_counter()
     run = subprocess.run(
