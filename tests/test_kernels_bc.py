@@ -12,7 +12,13 @@
 """
 
 import pytest
-from volatility3.plugins.zram_support import automagic, discovery, kernel, swap_pte, swapcache
+from volatility3.plugins.zram_support import (
+    automagic,
+    discovery,
+    kernel,
+    swap_pte,
+    swapcache,
+)
 
 from . import synthetic
 from .test_layers import BASE, build, process_layer
@@ -41,8 +47,13 @@ def test_swap_info_without_array_length():
 
 def test_version_from_isf_banner_wins_over_image_banner():
     m, _, _, _ = _machine("6.18")
-    m.constant_data["linux_banner"] = b"Linux version 7.0.0-43-generic (buildd@x) #43\n\0"
-    m.symbols["linux_banner"] = (m.kalloc(64), synthetic._array(0, synthetic._base("char")))
+    m.constant_data["linux_banner"] = (
+        b"Linux version 7.0.0-43-generic (buildd@x) #43\n\0"
+    )
+    m.symbols["linux_banner"] = (
+        m.kalloc(64),
+        synthetic._array(0, synthetic._base("char")),
+    )
     context, layer_name, table = m.build(banner="Linux version 6.8.0-1 (other kernel)")
     module = context.module(table, layer_name, offset=0)
     assert kernel.isf_banner(module).startswith(b"Linux version 7.0.0-43")
@@ -56,7 +67,9 @@ def test_version_falls_back_to_banner_then_structure():
     module = context.module(table, layer_name, offset=0)
     assert kernel.isf_banner(module) is None
     assert kernel.module_version(module, "Linux version 6.8.0-147-generic") == (6, 8)
-    assert kernel.module_version(module, None) is None  # synthetic ISF: no zpdesc, no lists
+    assert (
+        kernel.module_version(module, None) is None
+    )  # synthetic ISF: no zpdesc, no lists
 
     m, _, _, _ = _machine("6.18")
     m.extra_types["zpdesc"] = {"kind": "struct", "size": 56, "fields": {}}
@@ -104,7 +117,9 @@ def test_swap_table_takes_precedence():
     assert swap.swap_cache_pfn(2) is None  # empty entry
     assert swap.swap_cache_pfn(31) is None
     proc = process_layer(context, layer_name, pml4)
-    assert proc.read(BASE + 5 * 4096, 8) == b"SWAPTABL"  # slot 5 is written back in zram
+    assert (
+        proc.read(BASE + 5 * 4096, 8) == b"SWAPTABL"
+    )  # slot 5 is written back in zram
     assert swap.page(1) == swap.device.read_slot(1).data
 
 
@@ -144,7 +159,9 @@ def test_swap_table_large_folio_and_foreign_entry():
     head = m.alloc_pfn()
     assert m.alloc_pfn() == head + 1
     m.write_phys(head + 1, 0, b"FOLIO-P1" * 512)
-    synthetic.add_swap_table(m, areas["zram"], 0, z.num_slots, {}, folios={10: (head, 2)})
+    synthetic.add_swap_table(
+        m, areas["zram"], 0, z.num_slots, {}, folios={10: (head, 2)}
+    )
     context, layer_name, table = m.build()
     automagic.install(context, layer_name, table, 0)
     swap = _swap_layer(context, layer_name)
@@ -155,7 +172,9 @@ def test_swap_table_large_folio_and_foreign_entry():
     # folio->swap naming another swap type: not this slot's page, so no hit.
     m, z, _, areas = _machine("6.18")
     other = m.alloc_pfn()
-    synthetic.add_swap_table(m, areas["zram"], 0, z.num_slots, {7: other}, folio_swap_type=1)
+    synthetic.add_swap_table(
+        m, areas["zram"], 0, z.num_slots, {7: other}, folio_swap_type=1
+    )
     context, layer_name, table = m.build()
     automagic.install(context, layer_name, table, 0)
     assert _swap_layer(context, layer_name).swap_cache_pfn(7) is None
@@ -173,8 +192,12 @@ def test_swap_info_atomic_inuse_pages():
     import copy
 
     m, z, _, areas = _machine("6.18")
-    info_type = copy.deepcopy(synthetic.build_isf(m.era, {})["user_types"]["swap_info_struct"])
-    info_type["fields"]["inuse_pages"] = synthetic._field(128, synthetic._struct("atomic64_t"))
+    info_type = copy.deepcopy(
+        synthetic.build_isf(m.era, {})["user_types"]["swap_info_struct"]
+    )
+    info_type["fields"]["inuse_pages"] = synthetic._field(
+        128, synthetic._struct("atomic64_t")
+    )
     m.extra_types["swap_info_struct"] = info_type
     m.extra_types["atomic64_t"] = {
         "kind": "struct",
@@ -197,7 +220,10 @@ def test_swap_cache_retry_and_zero_entries():
     synthetic.add_swap_areas(m, z)
     cached = m.alloc_pfn()
     synthetic.add_swap_cache(
-        m, 0, {9: cached}, raw_entries={7: synthetic.RETRY_ENTRY, 8: synthetic.ZERO_ENTRY}
+        m,
+        0,
+        {9: cached},
+        raw_entries={7: synthetic.RETRY_ENTRY, 8: synthetic.ZERO_ENTRY},
     )
     context, layer_name, table = m.build()
     automagic.install(context, layer_name, table, 0)
@@ -241,7 +267,9 @@ def test_swap_cache_folio_not_uptodate_falls_back_to_zram(scheme):
 def test_swap_cache_without_pageflags_enum_keeps_the_hit():
     m, z, _, areas = _machine("6.18")
     cached = m.alloc_pfn()
-    synthetic.add_swap_table(m, areas["zram"], 0, z.num_slots, {5: cached}, not_uptodate=[5])
+    synthetic.add_swap_table(
+        m, areas["zram"], 0, z.num_slots, {5: cached}, not_uptodate=[5]
+    )
     del m.extra_enums["pageflags"]
     context, layer_name, table = m.build()
     automagic.install(context, layer_name, table, 0)
@@ -255,7 +283,9 @@ def test_swap_table_pfn_entry_decode():
     assert swapcache.swap_table_pfn((1 << 60) | (77 << 1) | 1) is None  # shadow
     assert swapcache.swap_table_pfn(swapcache.SWP_TB_BAD) is None
     assert swapcache.swap_table_pfn(0) is None
-    assert swapcache.swap_table_pfn(0xFFFF888000123440) is None  # a folio pointer (6.18 to 7.0)
+    assert (
+        swapcache.swap_table_pfn(0xFFFF888000123440) is None
+    )  # a folio pointer (6.18 to 7.0)
 
 
 def test_swap_table_7_1_pfn_entries():

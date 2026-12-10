@@ -40,7 +40,9 @@ def setup_paths(symbol_dir: str) -> None:
 
     constants.PLUGINS_PATH.insert(0, PLUGIN_DIR)
     volatility3.plugins.__path__ = constants.PLUGINS_PATH
-    volatility3.symbols.__path__ = [os.path.abspath(symbol_dir)] + constants.SYMBOL_BASEPATHS
+    volatility3.symbols.__path__ = [
+        os.path.abspath(symbol_dir)
+    ] + constants.SYMBOL_BASEPATHS
 
 
 def build(image: str, manual: bool):
@@ -54,11 +56,15 @@ def build(image: str, manual: bool):
     framework.require_interface_version(2, 0, 0)
     framework.import_files(volatility3.plugins, True)
     context = contexts.Context()
-    context.config["automagic.LayerStacker.single_location"] = "file://" + os.path.abspath(image)
+    context.config["automagic.LayerStacker.single_location"] = (
+        "file://" + os.path.abspath(image)
+    )
     if manual:
         context.config["automagic.LinuxZramSwap.zram_disable"] = True
     chosen = automagic.choose_automagic(automagic.available(context), pslist.PsList)
-    plugin = plugins.construct_plugin(context, chosen, pslist.PsList, "plugins.PsList", None, None)
+    plugin = plugins.construct_plugin(
+        context, chosen, pslist.PsList, "plugins.PsList", None, None
+    )
     return context, plugin.config["kernel"]
 
 
@@ -105,7 +111,9 @@ def main() -> None:
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--json", default=None)
     parser.add_argument(
-        "--fixture", default=None, help="write raw evidence for a few pages per kind (unit tests)"
+        "--fixture",
+        default=None,
+        help="write raw evidence for a few pages per kind (unit tests)",
     )
     parser.add_argument("-v", action="store_true")
     args = parser.parse_args()
@@ -134,7 +142,9 @@ def main() -> None:
 
     tasks = list(
         pslist.PsList.list_tasks(
-            context, kernel_name, filter_func=pslist.PsList.create_pid_filter([truth["pid"]])
+            context,
+            kernel_name,
+            filter_func=pslist.PsList.create_pid_filter([truth["pid"]]),
         )
     )
     if not tasks:
@@ -193,7 +203,9 @@ def main() -> None:
                     spanning[kind] += 1
             if args.fixture and per_kind[kind] < 3:
                 per_kind[kind] += 1
-                fixture.append(evidence(proc_layer, swap_layer.device, vaddr, page, slot))
+                fixture.append(
+                    evidence(proc_layer, swap_layer.device, vaddr, page, slot)
+                )
         if state == "swapped":
             by_device[device_key]["total"] += 1
         if hashlib.sha256(data).hexdigest() == page["sha256"]:
@@ -220,7 +232,9 @@ def main() -> None:
     print("swapped pages found in the swap cache, per kind:", dict(in_swap_cache))
     for device_key in sorted(by_device):
         counter = by_device[device_key]
-        print(f"swapped pages on {device_key}: {counter['verified']}/{counter['total']} verified")
+        print(
+            f"swapped pages on {device_key}: {counter['verified']}/{counter['total']} verified"
+        )
     if swapped_reads:
         print(
             f"swapped page reads: {swapped_reads} in {swapped_seconds:.1f} s = "
@@ -230,7 +244,11 @@ def main() -> None:
         print("FAIL", failure)
     if args.fixture:
         with open(args.fixture, "w") as handle:
-            json.dump({"source": os.path.basename(args.image), "pages": fixture}, handle, indent=1)
+            json.dump(
+                {"source": os.path.basename(args.image), "pages": fixture},
+                handle,
+                indent=1,
+            )
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(
@@ -249,7 +267,9 @@ def main() -> None:
                     "kernel_layer_class": type(kernel_layer).__name__,
                     "process_layer_class": type(proc_layer).__name__,
                     "results": {k: dict(v) for k, v in results.items()},
-                    "slot_states": {f"{k[0]}/{k[1]}": v for k, v in slot_states.items()},
+                    "slot_states": {
+                        f"{k[0]}/{k[1]}": v for k, v in slot_states.items()
+                    },
                     "encodings": dict(encodings),
                     "spanning": dict(spanning),
                     "in_swap_cache": dict(in_swap_cache),

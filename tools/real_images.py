@@ -25,7 +25,12 @@ RESULTS = os.path.join(ROOT, "results")
 SAMPLES = [
     # name, result file, kernel, distribution
     ("A-6.8", "check_truth_A.json", "6.8.0-147-generic", "Ubuntu 24.04"),
-    ("B-7.0.0-43", "check_truth_B-7.0.0-43.json", "7.0.0-43-generic", "Ubuntu 24.04 HWE"),
+    (
+        "B-7.0.0-43",
+        "check_truth_B-7.0.0-43.json",
+        "7.0.0-43-generic",
+        "Ubuntu 24.04 HWE",
+    ),
     ("C-6.1", "check_truth_C-6.1.json", "6.1.0-58-cloud-amd64", "Debian 12"),
 ]
 
@@ -98,7 +103,9 @@ def compare_devices(sample, truth_dir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("out")
-    parser.add_argument("--truth", help="directory holding the samples' ground-truth folders")
+    parser.add_argument(
+        "--truth", help="directory holding the samples' ground-truth folders"
+    )
     args = parser.parse_args()
 
     rows = []

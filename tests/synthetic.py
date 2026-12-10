@@ -44,19 +44,57 @@ class Era:
     encoding: kernel.ObjEncoding
 
 
-_OLD_FLAGS = ("ZRAM_LOCK", "ZRAM_SAME", "ZRAM_WB", "ZRAM_UNDER_WB", "ZRAM_HUGE", "ZRAM_IDLE")
+_OLD_FLAGS = (
+    "ZRAM_LOCK",
+    "ZRAM_SAME",
+    "ZRAM_WB",
+    "ZRAM_UNDER_WB",
+    "ZRAM_HUGE",
+    "ZRAM_IDLE",
+)
 _PRIO = ("ZRAM_INCOMPRESSIBLE", "ZRAM_COMP_PRIORITY_BIT1", "ZRAM_COMP_PRIORITY_BIT2")
-_NEW_FLAGS = ("ZRAM_SAME", "ZRAM_ENTRY_LOCK", "ZRAM_WB", "ZRAM_PP_SLOT", "ZRAM_HUGE", "ZRAM_IDLE")
+_NEW_FLAGS = (
+    "ZRAM_SAME",
+    "ZRAM_ENTRY_LOCK",
+    "ZRAM_WB",
+    "ZRAM_PP_SLOT",
+    "ZRAM_HUGE",
+    "ZRAM_IDLE",
+)
 
 ERAS = {
     "5.15": Era(
-        "5.15", (5, 15), _OLD_FLAGS, 24, "union_ul", False, "index", "compressor", kernel.OBJ_V1
+        "5.15",
+        (5, 15),
+        _OLD_FLAGS,
+        24,
+        "union_ul",
+        False,
+        "index",
+        "compressor",
+        kernel.OBJ_V1,
     ),
     "6.1": Era(
-        "6.1", (6, 1), _OLD_FLAGS, 13, "union_ul", True, "index", "compressor", kernel.OBJ_V1
+        "6.1",
+        (6, 1),
+        _OLD_FLAGS,
+        13,
+        "union_ul",
+        True,
+        "index",
+        "compressor",
+        kernel.OBJ_V1,
     ),
     "6.8": Era(
-        "6.8", (6, 8), _OLD_FLAGS + _PRIO, 13, "union_ul", True, "index", "comp_algs", kernel.OBJ_V1
+        "6.8",
+        (6, 8),
+        _OLD_FLAGS + _PRIO,
+        13,
+        "union_ul",
+        True,
+        "index",
+        "comp_algs",
+        kernel.OBJ_V1,
     ),
     "6.12": Era(
         "6.12",
@@ -146,7 +184,12 @@ def _array(count, subtype):
 
 
 def _bitfield(position, length, base="unsigned int"):
-    return {"kind": "bitfield", "bit_position": position, "bit_length": length, "type": _base(base)}
+    return {
+        "kind": "bitfield",
+        "bit_position": position,
+        "bit_length": length,
+        "type": _base(base),
+    }
 
 
 def _field(offset, type_, anonymous=False):
@@ -173,15 +216,30 @@ def build_isf(
     symbol's ``constant_data`` (as dwarf2json stores ``linux_banner``).
     """
     base_types = {
-        "long unsigned int": {"kind": "int", "size": 8, "signed": False, "endian": "little"},
-        "long long unsigned int": {"kind": "int", "size": 8, "signed": False, "endian": "little"},
+        "long unsigned int": {
+            "kind": "int",
+            "size": 8,
+            "signed": False,
+            "endian": "little",
+        },
+        "long long unsigned int": {
+            "kind": "int",
+            "size": 8,
+            "signed": False,
+            "endian": "little",
+        },
         "long int": {"kind": "int", "size": 8, "signed": True, "endian": "little"},
         "unsigned int": {"kind": "int", "size": 4, "signed": False, "endian": "little"},
         "int": {"kind": "int", "size": 4, "signed": True, "endian": "little"},
         "short int": {"kind": "int", "size": 2, "signed": True, "endian": "little"},
         "signed char": {"kind": "char", "size": 1, "signed": True, "endian": "little"},
         "char": {"kind": "char", "size": 1, "signed": True, "endian": "little"},
-        "unsigned char": {"kind": "char", "size": 1, "signed": False, "endian": "little"},
+        "unsigned char": {
+            "kind": "char",
+            "size": 1,
+            "signed": False,
+            "endian": "little",
+        },
         "pointer": {"kind": "int", "size": 8, "signed": False, "endian": "little"},
         "void": {"kind": "void", "size": 0, "signed": False, "endian": "little"},
     }
@@ -285,7 +343,9 @@ def build_isf(
         "disksize": _field(192, _base("long long unsigned int")),
     }
     if era.algs == "comp_algs":
-        zram_fields["comp_algs"] = _field(200, _array(comp_algs_count, _ptr(_base("char"))))
+        zram_fields["comp_algs"] = _field(
+            200, _array(comp_algs_count, _ptr(_base("char")))
+        )
     else:
         zram_fields["compressor"] = _field(200, _array(128, _base("char")))
     user_types["zram"] = {"kind": "struct", "size": 344, "fields": zram_fields}
@@ -297,7 +357,9 @@ def build_isf(
             "fields": {"handle": _field(0, UL), "element": _field(0, UL)},
         }
         entry = {
-            "unnamed_field_0": _field(0, {"kind": "union", "name": "zram_entry_union"}, True),
+            "unnamed_field_0": _field(
+                0, {"kind": "union", "name": "zram_entry_union"}, True
+            ),
             "flags": _field(8, UL),
         }
         entry_size = 16
@@ -308,7 +370,9 @@ def build_isf(
             "fields": {"handle": _field(0, UL), "element": _field(0, UL)},
         }
         entry = {
-            "unnamed_field_0": _field(0, {"kind": "union", "name": "zram_entry_union"}, True),
+            "unnamed_field_0": _field(
+                0, {"kind": "union", "name": "zram_entry_union"}, True
+            ),
             "flags": _field(8, _base("unsigned int")),
         }
         entry_size = 16
@@ -334,15 +398,23 @@ def build_isf(
         }
         entry = {
             "handle": _field(0, UL),
-            "unnamed_field_0": _field(8, {"kind": "union", "name": "zram_entry_lock_union"}, True),
+            "unnamed_field_0": _field(
+                8, {"kind": "union", "name": "zram_entry_lock_union"}, True
+            ),
         }
         entry_size = 16
-    user_types["zram_table_entry"] = {"kind": "struct", "size": entry_size, "fields": entry}
+    user_types["zram_table_entry"] = {
+        "kind": "struct",
+        "size": entry_size,
+        "fields": entry,
+    }
 
     user_types.update(extra_types or {})
     constants = {name: era.flag_shift + i for i, name in enumerate(era.flags)}
     constants["__NR_ZRAM_PAGEFLAGS"] = era.flag_shift + len(era.flags)
-    enums = {"zram_pageflags": {"size": 4, "base": "unsigned int", "constants": constants}}
+    enums = {
+        "zram_pageflags": {"size": 4, "base": "unsigned int", "constants": constants}
+    }
     enums.update(extra_enums or {})
     return {
         "metadata": {
@@ -427,7 +499,9 @@ class Machine:
         """A process PML4 sharing the kernel half (entries 256..511)."""
         pml4 = self.alloc_pfn()
         start = self.pml4 * PAGE + 256 * 8
-        self.phys[pml4 * PAGE + 256 * 8 : pml4 * PAGE + PAGE] = self.phys[start : start + 256 * 8]
+        self.phys[pml4 * PAGE + 256 * 8 : pml4 * PAGE + PAGE] = self.phys[
+            start : start + 256 * 8
+        ]
         return pml4
 
     # Kernel virtual memory (direct map)
@@ -496,7 +570,9 @@ class Machine:
             context.config["memory.location"] = "file:" + _pathname2url(path)
             memory = physical.FileLayer(context, "memory", "memory")
         else:
-            memory = physical.BufferDataLayer(context, "memory", "memory", bytes(self.phys))
+            memory = physical.BufferDataLayer(
+                context, "memory", "memory", bytes(self.phys)
+            )
         context.add_layer(memory)
         context.config["kernel.memory_layer"] = "memory"
         context.config["kernel.page_map_offset"] = self.pml4 * PAGE
@@ -646,7 +722,12 @@ class ZramBuilder:
                 self.era.flag_shift + self.era.flags.index("ZRAM_COMP_PRIORITY_BIT1")
             )
         self.entry(slot, handle, flags)
-        return {"handle": handle, "pages": pages, "offset": offset, "spans": first < len(blob)}
+        return {
+            "handle": handle,
+            "pages": pages,
+            "offset": offset,
+            "spans": first < len(blob),
+        }
 
     def store_huge(self, slot: int, page_data: bytes) -> None:
         class_index = (PAGE - 32) // 16
@@ -654,7 +735,9 @@ class ZramBuilder:
         pfn = self.m.alloc_pfn()
         self.zspage(class_index, [pfn], huge=True)
         handle = self.handle(pfn, 0, class_index)
-        self.m.write_u64(self.m.page_struct(pfn) + 32, handle | kernel.OBJ_ALLOCATED_TAG)
+        self.m.write_u64(
+            self.m.page_struct(pfn) + 32, handle | kernel.OBJ_ALLOCATED_TAG
+        )
         self.m.write_phys(pfn, 0, page_data)
         self.entry(slot, handle, PAGE | self.flag("ZRAM_HUGE"))
 
@@ -671,7 +754,10 @@ def class_for(length: int) -> int:
 
 
 def add_swap_areas(
-    m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True, swap_info_count: int = 23
+    m: Machine,
+    z: Optional[ZramBuilder],
+    disk_swap: bool = True,
+    swap_info_count: int = 23,
 ) -> Dict[str, int]:
     """swap_info[0] = the zram device (if any), swap_info[1] = a disk partition "vda2".
 
@@ -690,7 +776,9 @@ def add_swap_areas(
         bdev = m.kalloc(992)
         m.write_u64(bdev + 16, gendisk)
         m.write_u64(info + 16, 0x3)  # SWP_USED | SWP_WRITEOK
-        m.write(info + 24, (-2 if swap_type else 100).to_bytes(2, "little", signed=True))
+        m.write(
+            info + 24, (-2 if swap_type else 100).to_bytes(2, "little", signed=True)
+        )
         m.write(info + 72, bytes([swap_type]))
         m.write_u32(info + 76, pages)
         m.write_u32(info + 120, pages - 1)
@@ -722,7 +810,11 @@ PAGEFLAGS = {"PG_locked": 0, "PG_writeback": 1, "PG_uptodate": 3, "PG_head": 6}
 
 def set_folio_flags(m: Machine, folio: int, uptodate: bool = True) -> None:
     """Puts ``enum pageflags`` in the ISF and writes ``folio->flags`` (PG_uptodate or not)."""
-    m.extra_enums["pageflags"] = {"size": 4, "base": "unsigned int", "constants": PAGEFLAGS}
+    m.extra_enums["pageflags"] = {
+        "size": 4,
+        "base": "unsigned int",
+        "constants": PAGEFLAGS,
+    }
     m.write_u64(folio, (1 << PAGEFLAGS["PG_uptodate"]) if uptodate else 0)
 
 
@@ -770,7 +862,10 @@ def add_swap_cache(
             m.write_u64(value + 40, (swap_type << 58) | heads.get(value, offset))
             set_folio_flags(m, value, offset not in not_uptodate)
     m.write_u64(space + 8 + 8, top + 2)
-    m.symbols["swapper_spaces"] = (spaces_table, _array(0, _ptr(_struct("address_space"))))
+    m.symbols["swapper_spaces"] = (
+        spaces_table,
+        _array(0, _ptr(_struct("address_space"))),
+    )
     return top
 
 

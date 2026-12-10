@@ -29,7 +29,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, ".."))
 
 # A number not glued to a word, a path, a version or a date; "1.5x" is a claim, "lz4" is not.
-NUMBER = re.compile(r"(?<![\w.\-/#:])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![A-Za-wyz0-9_\-/]|\.\d)")
+NUMBER = re.compile(
+    r"(?<![\w.\-/#:])(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(?![A-Za-wyz0-9_\-/]|\.\d)"
+)
 URL = re.compile(r"https?://\S+")
 
 
@@ -77,7 +79,9 @@ def traced(text, decimals, values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("files", nargs="*", default=[os.path.join(ROOT, "README.md")])
-    parser.add_argument("-v", action="store_true", help="also list weakly traced small numbers")
+    parser.add_argument(
+        "-v", action="store_true", help="also list weakly traced small numbers"
+    )
     args = parser.parse_args()
 
     values, files = result_values()
@@ -107,7 +111,9 @@ def main():
                 print(
                     f"UNTRACED {os.path.basename(path)}:{number}: {text}   | {line.strip()[:100]}"
                 )
-    print(f"{checked} numbers checked, {failures} untraced, {weak} small numbers weakly traced")
+    print(
+        f"{checked} numbers checked, {failures} untraced, {weak} small numbers weakly traced"
+    )
     sys.exit(1 if failures else 0)
 
 

@@ -77,7 +77,9 @@ def swap_info_pointer(module: interfaces.context.ModuleInterface, swap_type: int
 def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]:
     """Yields every used entry of ``swap_info[]`` below ``nr_swapfiles``."""
     if not (module.has_symbol("swap_info") and module.has_symbol("nr_swapfiles")):
-        vollog.info("Kernel symbols have no swap_info / nr_swapfiles: swap areas not listed")
+        vollog.info(
+            "Kernel symbols have no swap_info / nr_swapfiles: swap areas not listed"
+        )
         return
     count = min(int(module.object_from_symbol("nr_swapfiles")), MAX_SWAPFILES_BOUND)
     has_zram_types = module.has_type("zram")
@@ -93,12 +95,20 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
             if info.has_member("bdev") and info.bdev:
                 disk = info.bdev.dereference().bd_disk.dereference()
                 disk_name = utility.array_to_string(disk.disk_name)
-                if has_zram_types and disk_name.startswith("zram") and disk.private_data:
+                if (
+                    has_zram_types
+                    and disk_name.startswith("zram")
+                    and disk.private_data
+                ):
                     candidate = int(disk.private_data)
-                    device = module.object(object_type="zram", offset=candidate, absolute=True)
+                    device = module.object(
+                        object_type="zram", offset=candidate, absolute=True
+                    )
                     if int(device.disk) == disk.vol.offset:
                         zram_address = canonical(candidate)
-            file_name = _file_name(info.swap_file.dereference()) if info.swap_file else None
+            file_name = (
+                _file_name(info.swap_file.dereference()) if info.swap_file else None
+            )
             yield SwapArea(
                 swap_type=swap_type,
                 address=canonical(pointer.dereference().vol.offset),
@@ -116,7 +126,8 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
 
 
 def zram_devices(
-    context: interfaces.context.ContextInterface, module: interfaces.context.ModuleInterface
+    context: interfaces.context.ContextInterface,
+    module: interfaces.context.ModuleInterface,
 ):
     """Yields (SwapArea, ZramDevice) for every zram-backed swap area."""
     from . import kernel, zram
@@ -132,5 +143,7 @@ def zram_devices(
         if area.is_zram:
             yield (
                 area,
-                zram.ZramDevice(context, module, area.zram_address, physical, vmemmap, order),
+                zram.ZramDevice(
+                    context, module, area.zram_address, physical, vmemmap, order
+                ),
             )

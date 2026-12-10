@@ -51,7 +51,9 @@ def _lz4(data: bytes, size: int) -> bytes:
     if _lz4_block is not None:
         try:
             return _lz4_block.decompress(data, uncompressed_size=size)
-        except Exception as excp:  # lz4.block raises LZ4BlockError, not exported uniformly
+        except (
+            Exception
+        ) as excp:  # lz4.block raises LZ4BlockError, not exported uniformly
             raise DecompressionError(str(excp)) from excp
     try:
         return lz4block.decompress(data, size)
@@ -113,7 +115,9 @@ def decompress(algorithm: str, data: bytes, size: int = 4096) -> bytes:
         raise CodecUnavailable(f"unknown zram algorithm {algorithm!r}")
     result = decoder(bytes(data), size)
     if len(result) != size:
-        raise DecompressionError(f"{algorithm} produced {len(result)} bytes, expected {size}")
+        raise DecompressionError(
+            f"{algorithm} produced {len(result)} bytes, expected {size}"
+        )
     return result
 
 

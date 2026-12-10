@@ -25,7 +25,9 @@ ROOT = os.path.abspath(os.path.join(HERE, ".."))
 
 def main() -> None:
     out = sys.argv[1]
-    with lzma.open(os.path.join(ROOT, "tests", "vectors", "codec_vectors.json.xz"), "rt") as f:
+    with lzma.open(
+        os.path.join(ROOT, "tests", "vectors", "codec_vectors.json.xz"), "rt"
+    ) as f:
         vectors = json.load(f)
     streams = {name: len(items) for name, items in vectors["streams"].items()}
     lzo_sources = [name for name in streams if "lzo" in name]
@@ -47,7 +49,15 @@ def main() -> None:
     failed = re.search(r"(\d+) failed", summary)
     per_file = collections.Counter()
     collect = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "--collect-only", "-p", "no:cacheprovider"],
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--collect-only",
+            "-p",
+            "no:cacheprovider",
+        ],
         cwd=ROOT,
         capture_output=True,
         text=True,

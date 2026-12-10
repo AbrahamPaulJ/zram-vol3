@@ -59,8 +59,16 @@ def _types(layout):
             "size": 16,
             "fields": {"next": _f(0, UL), "pprev": _f(8, UL)},
         },
-        "qstr": {"kind": "struct", "size": 16, "fields": {"name": _f(8, _p(_b("char")))}},
-        "dentry_d_u": {"kind": "union", "size": 16, "fields": {"d_alias": _f(0, _s("hlist_node"))}},
+        "qstr": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"name": _f(8, _p(_b("char")))},
+        },
+        "dentry_d_u": {
+            "kind": "union",
+            "size": 16,
+            "fields": {"d_alias": _f(0, _s("hlist_node"))},
+        },
         "dentry": {
             "kind": "struct",
             "size": 192,
@@ -140,7 +148,9 @@ def _types(layout):
             "size": 32,
             "fields": {
                 "dir_offsets": _f(0, _s("list_head")),
-                "unnamed_field_0": _f(0, {"kind": "struct", "name": "sii_inner"}, anonymous=True),
+                "unnamed_field_0": _f(
+                    0, {"kind": "struct", "name": "sii_inner"}, anonymous=True
+                ),
             },
         }
         sii_fields = {
@@ -163,7 +173,9 @@ class World:
         sii = SII_61 if layout == "6.1" else SII_68
         self.vfs_inode = sii["vfs_inode"]
         self.swaplist_offset = (
-            sii["swaplist"] if layout == "6.1" else sii["union"] + sii["swaplist_in_union"]
+            sii["swaplist"]
+            if layout == "6.1"
+            else sii["union"] + sii["swaplist_in_union"]
         )
         self.swapped_offset = sii["swapped"]
         self.super_blocks = m.kalloc(16)
@@ -181,7 +193,9 @@ class World:
     def list_add(self, head, node):
         """Appends ``node`` at the tail."""
         m = self.m
-        prev = int.from_bytes(m.phys[m._phys_of(head + 8) : m._phys_of(head + 8) + 8], "little")
+        prev = int.from_bytes(
+            m.phys[m._phys_of(head + 8) : m._phys_of(head + 8) + 8], "little"
+        )
         m.write_u64(node, head)
         m.write_u64(node + 8, prev)
         m.write_u64(prev, node)
@@ -289,7 +303,9 @@ def build_world(layout="6.8", era="6.8", cached_slot=None):
     resident = m.alloc_pfn()
     m.write_phys(resident, 0, b"A-PAGE-0" * 512)
     folio = synthetic.Machine.page_struct(m, resident)
-    a = w.inode(sb_shm, 2, 6 * 4096 + 100, dentry=w.dentry("a.bin", root_shm), swapped=5)
+    a = w.inode(
+        sb_shm, 2, 6 * 4096 + 100, dentry=w.dentry("a.bin", root_shm), swapped=5
+    )
     w.set_pages(
         a,
         [
@@ -312,7 +328,9 @@ def build_world(layout="6.8", era="6.8", cached_slot=None):
     assert big == list(range(big[0], big[0] + 4))
     for j, pfn in enumerate(big):
         m.write_phys(pfn, 0, bytes([0x40 + j]) * 4096)
-    memfd = w.inode(sb_int, 7, 6 * 4096, dentry=w.dentry("memfd:evil", hashed=False), swapped=2)
+    memfd = w.inode(
+        sb_int, 7, 6 * 4096, dentry=w.dentry("memfd:evil", hashed=False), swapped=2
+    )
     w.set_pages(memfd, [(0, 1, swap(1)), (2, 2, m.page_struct(big[0]))], nrpages=4)
     w.on_swaplist(memfd)
     w.inode(sb_int, 8, 4096, dentry=w.dentry("SYSV00001234", hashed=False))
@@ -336,7 +354,9 @@ def build_world(layout="6.8", era="6.8", cached_slot=None):
         synthetic.add_swap_cache(m, 0, {cached_slot: cached})
         # This world's address_space has nrpages (at 88); the swap cache skips empty spaces.
         spaces = m.symbols["swapper_spaces"][0]
-        space = int.from_bytes(m.phys[m._phys_of(spaces) : m._phys_of(spaces) + 8], "little")
+        space = int.from_bytes(
+            m.phys[m._phys_of(spaces) : m._phys_of(spaces) + 8], "little"
+        )
         m.write_u64(space + 88, 1)
     w.finish(sb_int)
     context, layer_name, table = m.build()
@@ -381,7 +401,11 @@ def test_enumerates_shmem_files_with_paths_and_kinds(world):
         "0:29",
     )
     memfd = by_path["/memfd:evil"]
-    assert (memfd.kind, memfd.unlinked, memfd.mount_point) == (shmem.KIND_MEMFD, True, None)
+    assert (memfd.kind, memfd.unlinked, memfd.mount_point) == (
+        shmem.KIND_MEMFD,
+        True,
+        None,
+    )
     assert by_path["/SYSV00001234"].kind == shmem.KIND_SYSV
     assert by_path["/dev/zero"].kind == shmem.KIND_SHARED_ANON
     hidden = by_path["/dev/shm/gone.bin"]
@@ -397,7 +421,12 @@ def test_enumerates_shmem_files_with_paths_and_kinds(world):
 
 def test_swaplist_offset_in_both_layouts(world):
     _, _, reader, _, names, _ = world
-    assert reader.swaplist_inodes() == {names["a"], names["b"], names["memfd"], names["hidden"]}
+    assert reader.swaplist_inodes() == {
+        names["a"],
+        names["b"],
+        names["memfd"],
+        names["hidden"],
+    }
 
 
 def test_pages_of_a_tmpfs_file(world):
@@ -405,7 +434,9 @@ def test_pages_of_a_tmpfs_file(world):
     a = reader.describe(names["a"])
     pages = list(reader.pages(a))
     assert [p.index for p in pages] == [0, 1, 2, 3, 4, 5]  # page 6 is a hole
-    assert pages[0].source == shmem.SOURCE_RESIDENT and pages[0].data == b"A-PAGE-0" * 512
+    assert (
+        pages[0].source == shmem.SOURCE_RESIDENT and pages[0].data == b"A-PAGE-0" * 512
+    )
     assert pages[0].pfn == extra["resident"]
     assert [(p.swap_type, p.swap_offset) for p in pages[1:]] == [
         (0, 3),
@@ -416,7 +447,9 @@ def test_pages_of_a_tmpfs_file(world):
     ]
     assert hashlib.sha256(pages[1].data).hexdigest() == expected[3][1]
     assert hashlib.sha256(pages[2].data).hexdigest() == expected[4][1]
-    assert pages[3].source == shmem.SOURCE_UNREADABLE and "written back" in pages[3].error
+    assert (
+        pages[3].source == shmem.SOURCE_UNREADABLE and "written back" in pages[3].error
+    )
     assert pages[4].source == shmem.SOURCE_UNREADABLE
     assert pages[5].source == shmem.SOURCE_ZRAM
     assert hashlib.sha256(pages[5].data).hexdigest() == expected[1][1]
@@ -433,7 +466,10 @@ def test_multi_index_swap_entry_and_large_folio(world):
     """An order-1 swap entry covers two consecutive slots; an order-2 folio four struct pages."""
     _, _, reader, expected, names, extra = world
     pages = list(reader.pages(reader.describe(names["memfd"])))
-    assert [(p.index, p.order, p.swap_offset) for p in pages[:2]] == [(0, 1, 1), (1, 1, 2)]
+    assert [(p.index, p.order, p.swap_offset) for p in pages[:2]] == [
+        (0, 1, 1),
+        (1, 1, 2),
+    ]
     assert hashlib.sha256(pages[0].data).hexdigest() == expected[1][1]
     assert hashlib.sha256(pages[1].data).hexdigest() == expected[2][1]
     folio_pages = pages[2:]
@@ -441,7 +477,10 @@ def test_multi_index_swap_entry_and_large_folio(world):
         (2 + j, 2, extra["pfns"][0] + j) for j in range(4)
     ]
     assert [p.data[:1] for p in folio_pages] == [bytes([0x40 + j]) for j in range(4)]
-    assert list(reader.swap_entries(reader.describe(names["memfd"]))) == [(0, 0, 1), (1, 0, 2)]
+    assert list(reader.swap_entries(reader.describe(names["memfd"]))) == [
+        (0, 0, 1),
+        (1, 0, 2),
+    ]
 
 
 def test_disk_swap_and_non_swap_types(world):

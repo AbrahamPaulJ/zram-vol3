@@ -79,7 +79,9 @@ class ZramUtilities(interfaces.configuration.VersionableInterface):
 
     @classmethod
     def process_pages(
-        cls, context: interfaces.context.ContextInterface, task: interfaces.objects.ObjectInterface
+        cls,
+        context: interfaces.context.ContextInterface,
+        task: interfaces.objects.ObjectInterface,
     ) -> Iterator[Tuple[layers.ZramSwapMixin, int, str, Optional[int]]]:
         """(process layer, virtual address, kind, leaf entry) for every page of every VMA of a task.
 
@@ -111,7 +113,8 @@ class ZramUtilities(interfaces.configuration.VersionableInterface):
                 context=context, vmlinux_module_name=kernel_module_name
             ):
                 result.setdefault(
-                    layer.canonicalize(superblock.vol.offset & layer.address_mask), mount_point
+                    layer.canonicalize(superblock.vol.offset & layer.address_mask),
+                    mount_point,
                 )
         except exceptions.InvalidAddressException as excp:
             vollog.debug("mount table walk stopped: %s", excp)
@@ -147,7 +150,9 @@ class ZramUtilities(interfaces.configuration.VersionableInterface):
         """(a) every process swap PTE, (b) every shmem swap entry; plus the swap cgroup reader."""
         module = context.modules[kernel_module_name]
         index = owners.SlotOwnerIndex()
-        index.add_processes(context, list(pslist.PsList.list_tasks(context, kernel_module_name)))
+        index.add_processes(
+            context, list(pslist.PsList.list_tasks(context, kernel_module_name))
+        )
         reader = cls.shmem_reader(context, kernel_module_name)
         index.add_shmem(reader, reader.files())
         vollog.info("slot owner index: %s", index.stats)

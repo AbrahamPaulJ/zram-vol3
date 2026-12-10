@@ -43,7 +43,9 @@ def construct_if_missing(
     layer that depends on it, nor the layers and symbols nested inside a zram swap layer. Both
     layer classes here call this for those requirements, so ``-c`` restores them.
     """
-    if not isinstance(requirement, interfaces.configuration.ConstructableRequirementInterface):
+    if not isinstance(
+        requirement, interfaces.configuration.ConstructableRequirementInterface
+    ):
         return
     if not requirement.unsatisfied(context, config_path):
         return
@@ -72,7 +74,9 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
         name: str,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        super().__init__(context=context, config_path=config_path, name=name, metadata=metadata)
+        super().__init__(
+            context=context, config_path=config_path, name=name, metadata=metadata
+        )
         for requirement in self.get_requirements():
             construct_if_missing(context, config_path, requirement)
         self._kernel_layer = self.config["kernel_layer"]
@@ -114,12 +118,18 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
                 description="Kernel symbol table that includes zram.ko's types",
                 optional=False,
             ),
-            requirements.IntRequirement(name="kernel_virtual_offset", optional=True, default=0),
             requirements.IntRequirement(
-                name="zram_address", description="Address of the struct zram", optional=False
+                name="kernel_virtual_offset", optional=True, default=0
             ),
             requirements.IntRequirement(
-                name="swap_type", description="Swap type (index in swap_info)", optional=False
+                name="zram_address",
+                description="Address of the struct zram",
+                optional=False,
+            ),
+            requirements.IntRequirement(
+                name="swap_type",
+                description="Swap type (index in swap_info)",
+                optional=False,
             ),
             requirements.IntRequirement(
                 name="cache_pages",
@@ -190,7 +200,9 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
             chunk = min(kernel.PAGE_SIZE - in_page, end - position)
             try:
                 if position < 0 or position > self.maximum_address:
-                    raise zram.ZramError(f"offset {position:#x} outside the device", "outside")
+                    raise zram.ZramError(
+                        f"offset {position:#x} outside the device", "outside"
+                    )
                 data = self.page(slot)
             except (zram.ZramError, exceptions.InvalidAddressException) as excp:
                 if not pad:
@@ -226,20 +238,29 @@ class ZramSwapMixin:
         name: str,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
-        super().__init__(context=context, config_path=config_path, name=name, metadata=metadata)
+        super().__init__(
+            context=context, config_path=config_path, name=name, metadata=metadata
+        )
         self._swap_by_type: Dict[int, str] = {}
         join = interfaces.configuration.path_join
         count = self.config.get(join("swap_layers", "number_of_elements"), 0) or 0
         swap_path = join(config_path, "swap_layers")
         for swap_type in range(count):
-            if self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None) is not None:
+            if (
+                self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None)
+                is not None
+            ):
                 construct_if_missing(
                     context,
                     swap_path,
-                    requirements.TranslationLayerRequirement(name=f"swap_layers{swap_type}"),
+                    requirements.TranslationLayerRequirement(
+                        name=f"swap_layers{swap_type}"
+                    ),
                 )
         for swap_type in range(count):
-            layer_name = self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None)
+            layer_name = self.config.get(
+                join("swap_layers", f"swap_layers{swap_type}"), None
+            )
             if isinstance(layer_name, str):
                 self._swap_by_type[swap_type] = layer_name
         self._swap_layers = list(self._swap_by_type.values())
@@ -300,7 +321,9 @@ class ZramSwapMixin:
             swap_type, swap_offset = decoded
             layer_name = self._swap_by_type.get(swap_type)
             if layer_name is not None:
-                mapped = (swap_offset << self._page_size_in_bits) | (offset & (self.page_size - 1))
+                mapped = (swap_offset << self._page_size_in_bits) | (
+                    offset & (self.page_size - 1)
+                )
                 return mapped, self.page_size, layer_name
             if self._nr_swapfiles is not None and swap_type < self._nr_swapfiles:
                 raise exceptions.SwappedInvalidAddressException(

@@ -159,7 +159,11 @@ def test_discovery():
     assert [a.swap_type for a in areas] == [0, 1]
     assert areas[0].is_zram and areas[0].zram_address == z.zram  # canonical address
     assert areas[0].disk_name == "zram0" and areas[0].priority == 100
-    assert not areas[1].is_zram and areas[1].disk_name == "vda2" and areas[1].priority == -2
+    assert (
+        not areas[1].is_zram
+        and areas[1].disk_name == "vda2"
+        and areas[1].priority == -2
+    )
 
 
 def test_install_without_zram_changes_nothing():
@@ -170,7 +174,9 @@ def test_install_without_zram_changes_nothing():
 
 def test_automagic_entry_point_and_disable():
     context, layer_name, table, pml4, _, _ = build("6.8")
-    requirement = requirements.ModuleRequirement(name="kernel", architectures=["Intel64"])
+    requirement = requirements.ModuleRequirement(
+        name="kernel", architectures=["Intel64"]
+    )
     context.config["plugins.Test.kernel.layer_name"] = layer_name
     context.config["plugins.Test.kernel.symbol_table_name"] = table
     context.config["automagic.LinuxZramSwap.zram_disable"] = True
@@ -265,7 +271,9 @@ def test_vmcoreinfo_kernel_layer_keeps_its_class():
     kernel_layer = context.layers[layer_name]
     assert type(kernel_layer) is layers.ZramIntel32e
     assert not isinstance(kernel_layer, intel.LinuxIntel32e)
-    plain = context.layers[context.layers[kernel_layer.swap_layer_for(0)].config["kernel_layer"]]
+    plain = context.layers[
+        context.layers[kernel_layer.swap_layer_for(0)].config["kernel_layer"]
+    ]
     assert type(plain) is intel.Intel32e
     proc = process_layer(context, layer_name, pml4)
     assert type(proc) is layers.ZramIntel32e
@@ -297,7 +305,9 @@ def test_saved_configuration_reloads():
     path = "plugins.Test.kernel.layer_name"
     # Same round trip as vol --save-config / -c: a flat JSON object.
     text = json.dumps(dict(saved), sort_keys=True)
-    fresh.config.splice(path, interfaces.configuration.HierarchicalDict(json.loads(text)))
+    fresh.config.splice(
+        path, interfaces.configuration.HierarchicalDict(json.loads(text))
+    )
     requirement = requirements.TranslationLayerRequirement(name="layer_name")
     magic = construct_layers.ConstructionMagic(fresh, "automagic.ConstructionMagic")
     magic(fresh, "plugins.Test.kernel", requirement)
@@ -317,7 +327,9 @@ def test_automagic_leaves_no_resolved_types_behind():
         pass
 
     context, layer_name, table, _, _, _ = build("6.8")
-    requirement = requirements.ModuleRequirement(name="kernel", architectures=["Intel64"])
+    requirement = requirements.ModuleRequirement(
+        name="kernel", architectures=["Intel64"]
+    )
     context.config["plugins.Test.kernel.layer_name"] = layer_name
     context.config["plugins.Test.kernel.symbol_table_name"] = table
     order = list(context.symbol_space)

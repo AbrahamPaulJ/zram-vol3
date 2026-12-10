@@ -30,7 +30,10 @@ def pct(part, whole):
 
 
 def shmem():
-    out, totals = {}, {"objects": 0, "objects_found": 0, "pages": 0, "pages_hash_equal": 0}
+    out, totals = (
+        {},
+        {"objects": 0, "objects_found": 0, "pages": 0, "pages_hash_equal": 0},
+    )
     totals.update({"swapped": 0, "swapped_hash_equal": 0, "stock_swapped_recovered": 0})
     totals.update({"stock_pages_by_path": 0, "stock_pages_given_inode": 0})
     totals.update({"memfds": 0, "memfds_listed_by_stock": 0})
@@ -53,13 +56,19 @@ def shmem():
             "swapped": data["totals"]["swapped_truth"],
             "swapped_hash_equal": data["totals"]["swapped_match"],
             "state_equal_mincore": data["totals"]["state_match"],
-            "pages_hash_equal_pct": pct(data["totals"]["dump_match"], data["totals"]["pages"]),
+            "pages_hash_equal_pct": pct(
+                data["totals"]["dump_match"], data["totals"]["pages"]
+            ),
             "swapped_in_large_value_entries": large_value_pages,
             "memfds": len(memfds),
-            "memfds_listed_by_stock": sum(1 for key in memfds if stock[key].get("listed_by_Files")),
+            "memfds_listed_by_stock": sum(
+                1 for key in memfds if stock[key].get("listed_by_Files")
+            ),
             "stock_pages_by_path": stock["pages_hash_match_by_path_total"],
             "stock_pages_given_inode": stock["pages_hash_match_given_inode_total"],
-            "stock_swapped_recovered": stock["swapped_pages_hash_match_given_inode_total"],
+            "stock_swapped_recovered": stock[
+                "swapped_pages_hash_match_given_inode_total"
+            ],
             "shmemfiles_seconds": data["shmemfiles_seconds"],
             "shmempages_seconds": data["shmempages_seconds"],
         }
@@ -67,15 +76,25 @@ def shmem():
         for key in totals:
             totals[key] += row[key]
     totals["pages_hash_equal_pct"] = pct(totals["pages_hash_equal"], totals["pages"])
-    totals["swapped_hash_equal_pct"] = pct(totals["swapped_hash_equal"], totals["swapped"])
+    totals["swapped_hash_equal_pct"] = pct(
+        totals["swapped_hash_equal"], totals["swapped"]
+    )
     return {"per_kernel": out, "totals": totals}
 
 
 def owners():
     out = {}
-    totals = {"truth_swapped": 0, "attributed": 0, "slot_sha256_match": 0, "used_slots": 0}
+    totals = {
+        "truth_swapped": 0,
+        "attributed": 0,
+        "slot_sha256_match": 0,
+        "used_slots": 0,
+    }
     totals.update({"unattributed_slots": 0, "slots_with_several_owners": 0})
-    for label, name in {**MARKERS, **{f"U3 probe {k}": v for k, v in PROBES.items()}}.items():
+    for label, name in {
+        **MARKERS,
+        **{f"U3 probe {k}": v for k, v in PROBES.items()},
+    }.items():
         data = load(f"check_owners_{name}.json")
         if data["truth"] == "marker":
             truth = data["marker_swapped_pages"]
@@ -133,7 +152,10 @@ def main():
     with open(sys.argv[1], "w", encoding="utf-8") as handle:
         json.dump(summary, handle, indent=1)
         handle.write("\n")
-    print(json.dumps(summary["u3_shmem"]["totals"]), json.dumps(summary["u1_owners"]["totals"]))
+    print(
+        json.dumps(summary["u3_shmem"]["totals"]),
+        json.dumps(summary["u1_owners"]["totals"]),
+    )
 
 
 if __name__ == "__main__":

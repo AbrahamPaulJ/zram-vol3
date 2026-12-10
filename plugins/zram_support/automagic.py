@@ -72,7 +72,9 @@ def install(
     # Constructed requirements are left out of build_configuration (as in _add_process_layer).
     plain_config["memory_layer"] = layer.config["memory_layer"]
     context.config.splice(plain_path, plain_config)
-    context.add_layer(type(layer)(context, plain_path, plain_name, metadata={"os": "Linux"}))
+    context.add_layer(
+        type(layer)(context, plain_path, plain_name, metadata={"os": "Linux"})
+    )
 
     config_path = layer.config_path
     swap_path = join(config_path, "swap_layers")
@@ -84,7 +86,9 @@ def install(
         context.config[join(swap_config, "class")] = _SWAP_CLASS
         context.config[join(swap_config, "kernel_layer")] = plain_name
         context.config[join(swap_config, "kernel_symbols")] = symbol_table
-        context.config[join(swap_config, "kernel_virtual_offset")] = kernel_virtual_offset
+        context.config[join(swap_config, "kernel_virtual_offset")] = (
+            kernel_virtual_offset
+        )
         context.config[join(swap_config, "zram_address")] = area.zram_address
         context.config[join(swap_config, "swap_type")] = area.swap_type
         context.add_layer(layers.ZramSwapLayer(context, swap_config, swap_name))
@@ -96,7 +100,9 @@ def install(
     context.config[join(config_path, "nr_swapfiles")] = int(
         module.object_from_symbol("nr_swapfiles")
     )
-    context.config[join(config_path, "class")] = replacement.__module__ + "." + replacement.__name__
+    context.config[join(config_path, "class")] = (
+        replacement.__module__ + "." + replacement.__name__
+    )
 
     metadata = dict(layer._metadata)
     context.layers.del_layer(layer_name)
@@ -142,7 +148,10 @@ class LinuxZramSwap(interfaces.automagic.AutomagicInterface):
             context,
             config_path,
             requirement,
-            (requirements.TranslationLayerRequirement, requirements.SymbolTableRequirement),
+            (
+                requirements.TranslationLayerRequirement,
+                requirements.SymbolTableRequirement,
+            ),
             shortcut=False,
         )
         done = set()
@@ -163,12 +172,18 @@ class LinuxZramSwap(interfaces.automagic.AutomagicInterface):
                     continue
                 offset = context.config.get(join(parent, "offset"), None)
                 if offset is None:
-                    offset = context.layers[layer_name].config.get("kernel_virtual_offset", 0)
+                    offset = context.layers[layer_name].config.get(
+                        "kernel_virtual_offset", 0
+                    )
                 done.add(layer_name)
                 try:
                     install(context, layer_name, table, offset or 0)
-                except Exception as excp:  # never break the plugin run: report and keep stock
-                    vollog.warning("zram layer not installed on %s: %s", layer_name, excp)
+                except (
+                    Exception
+                ) as excp:  # never break the plugin run: report and keep stock
+                    vollog.warning(
+                        "zram layer not installed on %s: %s", layer_name, excp
+                    )
                     vollog.debug("zram install failure", exc_info=True)
         if done:
             reset_type_cache(context)

@@ -74,7 +74,9 @@ def main() -> None:
 
     tasks = list(
         pslist.PsList.list_tasks(
-            context, kernel_name, filter_func=pslist.PsList.create_pid_filter([args.pid])
+            context,
+            kernel_name,
+            filter_func=pslist.PsList.create_pid_filter([args.pid]),
         )
     )
     if not tasks:
@@ -93,7 +95,9 @@ def main() -> None:
         for vaddr, swap_type, offset in vma["swapped_pages"]:
             checked += 1
             matched += layer.swap_entry(int(vaddr, 16)) == (swap_type, offset)
-    print(f"swapped pages: swap entry from the PTE equals pagemap for {matched} / {checked}")
+    print(
+        f"swapped pages: swap entry from the PTE equals pagemap for {matched} / {checked}"
+    )
     report["swap_entries"] = {"checked": checked, "matched": matched}
 
     # 2. Planted strings at the addresses the guest found them.
@@ -107,18 +111,29 @@ def main() -> None:
         expected = wanted[key].encode()
         for place in places:
             checked += 1
-            matched += layer.read(int(place["vaddr"], 16), len(expected), pad=True) == expected
-    print(f"planted strings: same bytes at the guest's address for {matched} / {checked}")
+            matched += (
+                layer.read(int(place["vaddr"], 16), len(expected), pad=True) == expected
+            )
+    print(
+        f"planted strings: same bytes at the guest's address for {matched} / {checked}"
+    )
     report["strings"] = {"checked": checked, "matched": matched}
 
     # 3. The bash plugin's search, row by row.
     with open(os.path.join(args.truth_dir, "commands_typed.txt")) as handle:
-        typed = [line.rstrip("\n").split("\t", 1)[-1] for line in handle if line.strip()]
+        typed = [
+            line.rstrip("\n").split("\t", 1)[-1] for line in handle if line.strip()
+        ]
     sections = list(task.get_process_memory_sections(heap_only=True))
-    hashes = [addr for addr in layer.scan(context, scanners.BytesScanner(b"#"), sections=sections)]
+    hashes = [
+        addr
+        for addr in layer.scan(context, scanners.BytesScanner(b"#"), sections=sections)
+    ]
     needles = [struct.pack("<Q", addr) for addr in hashes]
     rows = []
-    for address, _ in layer.scan(context, scanners.MultiStringScanner(needles), sections=sections):
+    for address, _ in layer.scan(
+        context, scanners.MultiStringScanner(needles), sections=sections
+    ):
         entry = address - 8
         line_ptr, ts_ptr = struct.unpack("<QQ", layer.read(entry, 16, pad=True))
         try:
@@ -126,7 +141,12 @@ def main() -> None:
             stamp = read_c_string(layer, ts_ptr)
         except Exception:
             continue
-        if not line or len(stamp) < 10 or not stamp.startswith(b"#") or not stamp[1:].isdigit():
+        if (
+            not line
+            or len(stamp) < 10
+            or not stamp.startswith(b"#")
+            or not stamp[1:].isdigit()
+        ):
             continue
         text = line.decode("utf-8", "replace")
         row = {
@@ -151,9 +171,13 @@ def main() -> None:
         if row["typed"]:
             continue
         same_ts = [
-            r["hist_entry"] for r in rows if r is not row and r["timestamp"] == row["timestamp"]
+            r["hist_entry"]
+            for r in rows
+            if r is not row and r["timestamp"] == row["timestamp"]
         ]
-        print(f"\nrow {row['line']!r}: other rows with timestamp {row['timestamp']}: {same_ts}")
+        print(
+            f"\nrow {row['line']!r}: other rows with timestamp {row['timestamp']}: {same_ts}"
+        )
         print("bytes around the hist_entry (line, timestamp, data):")
         entry = int(row["hist_entry"], 16)
         for text in hexdump(layer.read(entry - 32, 80, pad=True), entry - 32):

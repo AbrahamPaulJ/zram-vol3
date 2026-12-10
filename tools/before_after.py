@@ -40,11 +40,22 @@ class Runner:
     def __init__(self, vol, symbols, image, workdir):
         self.vol, self.symbols, self.image, self.workdir = vol, symbols, image, workdir
         self.cache = os.path.join(workdir, "cache")
-        os.makedirs(self.cache, exist_ok=True)  # vol fails on a --cache-path that does not exist
+        os.makedirs(
+            self.cache, exist_ok=True
+        )  # vol fails on a --cache-path that does not exist
         self.runs = []
 
     def run(self, name, plugin, *args, layer=True, renderer="json", outdir=None):
-        cmd = [self.vol, "-q", "--cache-path", self.cache, "-r", renderer, "-p", PLUGINS]
+        cmd = [
+            self.vol,
+            "-q",
+            "--cache-path",
+            self.cache,
+            "-r",
+            renderer,
+            "-p",
+            PLUGINS,
+        ]
         cmd += ["-s", self.symbols, "-f", self.image]
         if outdir:
             cmd += ["-o", outdir]
@@ -62,7 +73,9 @@ class Runner:
             "command": " ".join(cmd[1:]).replace(self.cache, "CACHE"),
         }
         self.runs.append(record)
-        print(f"{name:28s} layer={'on ' if layer else 'off'} {seconds:6.1f} s rc={proc.returncode}")
+        print(
+            f"{name:28s} layer={'on ' if layer else 'off'} {seconds:6.1f} s rc={proc.returncode}"
+        )
         if proc.returncode:
             sys.stderr.write(proc.stderr[-2000:])
             raise SystemExit(f"{name} failed")
@@ -97,7 +110,13 @@ def read_pids(truth_dir):
 
 def mm_stat(truth_dir):
     """Per zram device: the guest's mm_stat right before the dump (Documentation/admin-guide/blockdev/zram.rst)."""
-    names = ["orig_data_size", "compr_data_size", "mem_used_total", "mem_limit", "mem_used_max"]
+    names = [
+        "orig_data_size",
+        "compr_data_size",
+        "mem_used_total",
+        "mem_limit",
+        "mem_used_max",
+    ]
     names += ["same_pages", "pages_compacted", "huge_pages", "huge_pages_since"]
     stats = {}
     with open(os.path.join(truth_dir, "zram_state_predump.txt")) as handle:
@@ -175,16 +194,24 @@ def scenario(runner, truth_dir, rule):
         "implant_key": implant_hits["implant_key"]["hits"],
         "implant_rule_strings": implant_hits["c2_url"]["hits"]
         + implant_hits["implant_key"]["hits"],
-        "implant_rule_strings_on_present_pages": implant_hits["c2_url"]["on_present_page"]
+        "implant_rule_strings_on_present_pages": implant_hits["c2_url"][
+            "on_present_page"
+        ]
         + implant_hits["implant_key"]["on_present_page"],
-        "processes": {name: {"pid": p["pid"], **p["totals"]} for name, p in procs.items()},
+        "processes": {
+            name: {"pid": p["pid"], **p["totals"]} for name, p in procs.items()
+        },
     }
 
     # linux.bash.Bash on the attacker shell
     bash = {}
     for layer in (False, True):
         rows = list(
-            flatten(runner.run("bash", "linux.bash.Bash", "--pid", str(pids["bash"]), layer=layer))
+            flatten(
+                runner.run(
+                    "bash", "linux.bash.Bash", "--pid", str(pids["bash"]), layer=layer
+                )
+            )
         )
         commands = [row["Command"] for row in rows]
         bash["after" if layer else "before"] = {
@@ -213,7 +240,10 @@ def scenario(runner, truth_dir, rule):
         per_string = {}
         for row in rows:
             per_string[row["Component"]] = per_string.get(row["Component"], 0) + 1
-        yara["after" if layer else "before"] = {"hits": len(rows), "per_string": per_string}
+        yara["after" if layer else "before"] = {
+            "hits": len(rows),
+            "per_string": per_string,
+        }
     result["vmayarascan"] = yara
 
     # linux.proc.Maps --dump on the implant: pages that come out non-zero
@@ -267,8 +297,13 @@ def scenario(runner, truth_dir, rule):
         outputs = []
         for layer in (False, True):
             args = ["--pid", *(str(pids[k]) for k in ("bash", "implant", "redis"))]
-            outputs.append(list(flatten(runner.run(plugin, plugin, *args, layer=layer))))
-        unchanged[plugin] = {"rows": len(outputs[1]), "identical": outputs[0] == outputs[1]}
+            outputs.append(
+                list(flatten(runner.run(plugin, plugin, *args, layer=layer)))
+            )
+        unchanged[plugin] = {
+            "rows": len(outputs[1]),
+            "identical": outputs[0] == outputs[1],
+        }
     result["unchanged"] = unchanged
 
     # A plugin that reads no swapped page: the layer's fixed cost
@@ -283,10 +318,15 @@ def main():
     parser.add_argument("--symbols", required=True)
     parser.add_argument("--scenario", nargs=2, metavar=("IMAGE", "TRUTH_DIR"))
     parser.add_argument(
-        "--devices", nargs=3, action="append", default=[], metavar=("NAME", "IMAGE", "TRUTH_DIR")
+        "--devices",
+        nargs=3,
+        action="append",
+        default=[],
+        metavar=("NAME", "IMAGE", "TRUTH_DIR"),
     )
     parser.add_argument(
-        "--rule", default=os.path.join(HERE, "..", "..", "vm", "rules", "toy_implant.yar")
+        "--rule",
+        default=os.path.join(HERE, "..", "..", "vm", "rules", "toy_implant.yar"),
     )
     parser.add_argument("--out", required=True)
     args = parser.parse_args()

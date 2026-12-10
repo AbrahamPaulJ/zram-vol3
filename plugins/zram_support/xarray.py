@@ -124,7 +124,9 @@ class XArrayWalker:
         node &= self._mask
         data = self._layer.read(node + self._slots_offset, 8 * self.chunk_size)
         shift = self._layer.read(node + self._shift_offset, 1)[0]
-        slots = tuple(int.from_bytes(data[i : i + 8], "little") for i in range(0, len(data), 8))
+        slots = tuple(
+            int.from_bytes(data[i : i + 8], "little") for i in range(0, len(data), 8)
+        )
         return shift, slots
 
 

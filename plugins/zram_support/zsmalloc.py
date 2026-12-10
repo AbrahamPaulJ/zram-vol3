@@ -89,7 +89,9 @@ class ZsPool:
     ) -> None:
         self._context = context
         self._module = module
-        self._pool = module.object(object_type="zs_pool", offset=pool_address, absolute=True)
+        self._pool = module.object(
+            object_type="zs_pool", offset=pool_address, absolute=True
+        )
         self._physical_layer = physical_layer
         self._vmemmap = vmemmap_start
         self._encodings: List[kernel.ObjEncoding] = list(encodings)
@@ -97,7 +99,9 @@ class ZsPool:
         page_type = module.get_type("page")
         self._next_field = _first_member(page_type, self._NEXT_PAGE_FIELDS)
         if self._next_field is None:
-            raise ZsmallocError("struct page has none of index / __folio_index / freelist")
+            raise ZsmallocError(
+                "struct page has none of index / __folio_index / freelist"
+            )
         self._zspage_has_huge = module.get_type("zspage").has_member("huge")
         self._class_cache = {}
         # The image does not change, so what one object needs from its struct page and zspage
@@ -115,7 +119,9 @@ class ZsPool:
 
     def page_struct(self, pfn: int):
         return self._module.object(
-            object_type="page", offset=self._vmemmap + pfn * self._page_size, absolute=True
+            object_type="page",
+            offset=self._vmemmap + pfn * self._page_size,
+            absolute=True,
         )
 
     def page_words(self, pfn: int) -> Tuple[int, int]:
@@ -161,7 +167,9 @@ class ZsPool:
             layer = self._context.layers[self._module.layer_name]
             values = []
             for offset, size, start_bit, end_bit in self._zspage_fields:
-                word = int.from_bytes(layer.read(zspage_address + offset, size), "little")
+                word = int.from_bytes(
+                    layer.read(zspage_address + offset, size), "little"
+                )
                 values.append((word & ((1 << end_bit) - 1)) >> start_bit)
             huge = bool(values[2]) if self._zspage_has_huge else None
             info = (values[0], values[1], huge)
@@ -174,14 +182,18 @@ class ZsPool:
         The bitfield positions come from the object model (the ISF) once; every zspage is then
         decoded from its raw word the way ``BitField`` does.
         """
-        zspage = self._module.object(object_type="zspage", offset=zspage_address, absolute=True)
+        zspage = self._module.object(
+            object_type="zspage", offset=zspage_address, absolute=True
+        )
         names = ["magic", "class"] + (["huge"] if self._zspage_has_huge else [])
         fields = []
         for name in names:
             member = zspage.member(attr=name)
             start = member.vol.get("start_bit", 0)
             end = member.vol.get("end_bit", member.vol.size * 8)
-            fields.append((member.vol.offset - zspage.vol.offset, member.vol.size, start, end))
+            fields.append(
+                (member.vol.offset - zspage.vol.offset, member.vol.size, start, end)
+            )
         return fields
 
     def pfn_of_page(self, page_address: int) -> int:
@@ -202,7 +214,9 @@ class ZsPool:
         if class_index not in self._class_cache:
             classes = self._pool.size_class
             if class_index >= classes.vol.count:
-                raise ZsmallocError(f"class {class_index} beyond {classes.vol.count} classes")
+                raise ZsmallocError(
+                    f"class {class_index} beyond {classes.vol.count} classes"
+                )
             pointer = classes[class_index]
             if not pointer:
                 raise ZsmallocError(f"size class {class_index} is NULL")
@@ -238,13 +252,19 @@ class ZsPool:
                 failures.append(f"{encoding.name}: {excp}")
                 continue
             if self._encodings[0] is not encoding:
-                vollog.debug("zsmalloc obj encoding %s matched; preferring it", encoding.name)
+                vollog.debug(
+                    "zsmalloc obj encoding %s matched; preferring it", encoding.name
+                )
                 self._encodings.remove(encoding)
                 self._encodings.insert(0, encoding)
             return result
-        raise ZsmallocError(f"handle 0x{handle:x} obj 0x{obj:x}: " + "; ".join(failures))
+        raise ZsmallocError(
+            f"handle 0x{handle:x} obj 0x{obj:x}: " + "; ".join(failures)
+        )
 
-    def _locate(self, encoding: kernel.ObjEncoding, handle: int, obj: int, length: int) -> ZsObject:
+    def _locate(
+        self, encoding: kernel.ObjEncoding, handle: int, obj: int, length: int
+    ) -> ZsObject:
         pfn, index, obj_class = encoding.decode(obj)
         zspage_address, next_word = self.page_words(pfn)
         if not zspage_address:
@@ -256,7 +276,9 @@ class ZsPool:
             raise ZsmallocError(f"obj class {obj_class} != zspage class {class_index}")
         size, objs_per_zspage, pages_per_zspage = self.size_class(class_index)
         if index >= objs_per_zspage:
-            raise ZsmallocError(f"index {index} >= {objs_per_zspage} objects per zspage")
+            raise ZsmallocError(
+                f"index {index} >= {objs_per_zspage} objects per zspage"
+            )
         if huge_bit is not None:
             huge = huge_bit
         else:
@@ -272,7 +294,17 @@ class ZsPool:
                 raise ZsmallocError(f"length {length} larger than a page")
             data = self._read_physical(pfn, 0, length)
             return ZsObject(
-                data, handle, obj, encoding.name, pfn, index, class_index, size, 0, True, None
+                data,
+                handle,
+                obj,
+                encoding.name,
+                pfn,
+                index,
+                class_index,
+                size,
+                0,
+                True,
+                None,
             )
 
         needed = kernel.ZS_HANDLE_SIZE + length
@@ -284,7 +316,9 @@ class ZsPool:
         if first < needed:
             next_page = next_word
             if not next_page:
-                raise ZsmallocError(f"object spans past page {pfn:#x}, which has no next page")
+                raise ZsmallocError(
+                    f"object spans past page {pfn:#x}, which has no next page"
+                )
             next_pfn = self.pfn_of_page(next_page)
             raw += self._read_physical(next_pfn, 0, needed - first)
         header = int.from_bytes(raw[: kernel.ZS_HANDLE_SIZE], "little")
@@ -292,5 +326,15 @@ class ZsPool:
             raise ZsmallocError(f"object header 0x{header:x} != 0x{tag:x}")
         data = raw[kernel.ZS_HANDLE_SIZE :]
         return ZsObject(
-            data, handle, obj, encoding.name, pfn, index, class_index, size, offset, False, next_pfn
+            data,
+            handle,
+            obj,
+            encoding.name,
+            pfn,
+            index,
+            class_index,
+            size,
+            offset,
+            False,
+            next_pfn,
         )

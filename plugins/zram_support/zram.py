@@ -99,20 +99,26 @@ class ZramDevice:
         self._context = context
         self._module = module
         self.address = zram_address
-        self.zram = module.object(object_type="zram", offset=zram_address, absolute=True)
+        self.zram = module.object(
+            object_type="zram", offset=zram_address, absolute=True
+        )
         self._physical_layer = physical_layer
         self._vmemmap = vmemmap_start
         self._encodings = encodings
         self._pool: Optional[zsmalloc.ZsPool] = None
 
-        self.flag_bits: Dict[str, int] = dict(module.get_enumeration("zram_pageflags").choices)
+        self.flag_bits: Dict[str, int] = dict(
+            module.get_enumeration("zram_pageflags").choices
+        )
         self.flag_shift = min(self.flag_bits.values())
         self._size_mask = (1 << self.flag_shift) - 1
 
         entry_type = module.get_type("zram_table_entry")
         self._entry_size = entry_type.size
         self._flags_in_attr = not entry_type.has_member("flags")
-        self._element_member = "element" if entry_type.has_member("element") else "handle"
+        self._element_member = (
+            "element" if entry_type.has_member("element") else "handle"
+        )
         self.algorithms = self._read_algorithms()
         self._disksize: Optional[int] = None
         self._table: Optional[int] = None
@@ -164,7 +170,9 @@ class ZramDevice:
                     names.append(None)
                     continue
                 try:
-                    names.append(utility.pointer_to_string(pointer, _ALGORITHM_NAME_MAX))
+                    names.append(
+                        utility.pointer_to_string(pointer, _ALGORITHM_NAME_MAX)
+                    )
                 except exceptions.InvalidAddressException:
                     names.append(None)
         elif self.zram.has_member("compressor"):
@@ -180,9 +188,13 @@ class ZramDevice:
     def table_entry(self, index: int):
         """``zram->table[index]`` as a Volatility object."""
         if not 0 <= index < self.num_slots:
-            raise ZramError(f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY)
+            raise ZramError(
+                f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY
+            )
         address = self.table + index * self._entry_size
-        return self._module.object(object_type="zram_table_entry", offset=address, absolute=True)
+        return self._module.object(
+            object_type="zram_table_entry", offset=address, absolute=True
+        )
 
     def slot_from_objects(self, index: int) -> Slot:
         """Decodes a slot through the object model (the reference :meth:`slot` is tested against)."""
@@ -203,7 +215,9 @@ class ZramDevice:
         if slot is not None:
             return slot
         if not 0 <= index < self.num_slots:
-            raise ZramError(f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY)
+            raise ZramError(
+                f"slot {index} outside 0..{self.num_slots - 1}", STATE_EMPTY
+            )
         layer = self._context.layers[self._module.layer_name]
         raw = layer.read(self.table + index * self._entry_size, self._entry_size)
         slot = self._decode_raw(index, raw, 0)
@@ -224,7 +238,9 @@ class ZramDevice:
         priority = 0
         if "ZRAM_COMP_PRIORITY_BIT1" in self.flag_bits:
             priority = (flags >> self.flag_bits["ZRAM_COMP_PRIORITY_BIT1"]) & 0x3
-        algorithm = self.algorithms[priority] if priority < len(self.algorithms) else None
+        algorithm = (
+            self.algorithms[priority] if priority < len(self.algorithms) else None
+        )
         element = None
         if self.has_flag(flags, "ZRAM_SAME"):
             state = STATE_SAME
@@ -246,7 +262,9 @@ class ZramDevice:
         entry_type = self._module.get_type("zram_table_entry")
 
         def place(template, name):
-            return template.relative_child_offset(name), template.child_template(name).size
+            return template.relative_child_offset(name), template.child_template(
+                name
+            ).size
 
         handle = place(entry_type, "handle")
         element = place(entry_type, self._element_member)
@@ -274,7 +292,9 @@ class ZramDevice:
         """Produces the 4 KiB page stored in a slot, or raises :class:`ZramError`."""
         slot = self.slot(index)
         if slot.state == STATE_SAME:
-            data = (slot.element & ((1 << 64) - 1)).to_bytes(8, "little") * (kernel.PAGE_SIZE // 8)
+            data = (slot.element & ((1 << 64) - 1)).to_bytes(8, "little") * (
+                kernel.PAGE_SIZE // 8
+            )
             return SlotPage(slot, data, None)
         if slot.state not in READABLE_STATES:
             raise ZramError(f"slot {index} is {slot.state}", slot.state)
@@ -286,7 +306,8 @@ class ZramDevice:
             return SlotPage(slot, zs_object.data, zs_object)
         if slot.algorithm is None:
             raise ZramError(
-                f"slot {index}: no algorithm for priority {slot.priority}", "no algorithm"
+                f"slot {index}: no algorithm for priority {slot.priority}",
+                "no algorithm",
             )
         try:
             data = codecs.decompress(slot.algorithm, zs_object.data, kernel.PAGE_SIZE)
@@ -305,7 +326,10 @@ class ZramDevice:
         if slot.state not in READABLE_STATES:
             return False
         if slot.state == STATE_COMPRESSED:
-            return slot.algorithm is not None and codecs.backend(slot.algorithm) is not None
+            return (
+                slot.algorithm is not None
+                and codecs.backend(slot.algorithm) is not None
+            )
         return True
 
 

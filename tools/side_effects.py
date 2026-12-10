@@ -152,7 +152,9 @@ def main():
     summary = collections.Counter((row["sample"], row["status"]) for row in rows)
     report = {
         "plugins": len(STOCK_PLUGINS),
-        "summary": {f"{sample} {status}": count for (sample, status), count in summary.items()},
+        "summary": {
+            f"{sample} {status}": count for (sample, status), count in summary.items()
+        },
         "rows": rows,
         "runs": runs,
     }

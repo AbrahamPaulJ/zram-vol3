@@ -117,7 +117,9 @@ def isf_banner(module: interfaces.context.ModuleInterface) -> Optional[bytes]:
         return None
 
 
-def structural_version(module: interfaces.context.ModuleInterface) -> Optional[Tuple[int, int]]:
+def structural_version(
+    module: interfaces.context.ModuleInterface,
+) -> Optional[Tuple[int, int]]:
     """A version estimate from the ISF's types alone, used only to order the ``obj`` encodings.
 
     Only used when the ISF carries no banner. ``struct zpdesc`` means 6.14 or later; otherwise

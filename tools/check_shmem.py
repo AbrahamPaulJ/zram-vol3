@@ -39,7 +39,18 @@ PAGE = 4096
 
 
 def run_vol(args, vol, cache, symbols, image, plugins=True, outdir=None):
-    command = [vol, "-q", "-r", "json", "--cache-path", cache, "-s", symbols, "-f", image]
+    command = [
+        vol,
+        "-q",
+        "-r",
+        "json",
+        "--cache-path",
+        cache,
+        "-s",
+        symbols,
+        "-f",
+        image,
+    ]
     if plugins:
         command += ["-p", PLUGIN_DIR]
     if outdir:
@@ -82,7 +93,10 @@ def stock_dump(selector, common, obj):
         plugins=False,
         outdir=stock_out,
     )
-    error = next((line for line in err.splitlines() if "ERROR" in line or "corrupt" in line), None)
+    error = next(
+        (line for line in err.splitlines() if "ERROR" in line or "corrupt" in line),
+        None,
+    )
     matches = set()
     for dumped in os.listdir(stock_out):
         with open(os.path.join(stock_out, dumped), "rb") as handle:
@@ -103,7 +117,9 @@ def main() -> None:
     )
     parser.add_argument("--cache-path", required=True)
     parser.add_argument("--json", default=None)
-    parser.add_argument("--no-stock", action="store_true", help="skip the stock pagecache runs")
+    parser.add_argument(
+        "--no-stock", action="store_true", help="skip the stock pagecache runs"
+    )
     args = parser.parse_args()
 
     with open(os.path.join(args.truth_dir, "probe.json")) as handle:
@@ -114,7 +130,9 @@ def main() -> None:
     outdir = tempfile.mkdtemp(prefix="check_shmem.")
     result = {"image": os.path.basename(args.image), "pid": probe["pid"], "objects": {}}
 
-    rows, seconds, code, err = run_vol(["linux.zram.ShmemFiles", "--dump"], *common, outdir=outdir)
+    rows, seconds, code, err = run_vol(
+        ["linux.zram.ShmemFiles", "--dump"], *common, outdir=outdir
+    )
     result["shmemfiles_seconds"] = seconds
     if code:
         print(err, file=sys.stderr)
@@ -131,7 +149,13 @@ def main() -> None:
     for row in page_rows:
         pages_by_path.setdefault(row["Path"], {})[row["Page index"]] = row
 
-    totals = {"pages": 0, "dump_match": 0, "swapped_truth": 0, "swapped_match": 0, "state_match": 0}
+    totals = {
+        "pages": 0,
+        "dump_match": 0,
+        "swapped_truth": 0,
+        "swapped_match": 0,
+        "state_match": 0,
+    }
     for obj in probe["objects"]:
         name = obj["object"]
         path = probe_path(obj)
@@ -161,15 +185,21 @@ def main() -> None:
         ):
             info[column] = row[column]
         # One PID on the file's row, one child row per further holder (ShmemFiles 2.0.0).
-        holders = [row["Holder PID"]] + [c["Holder PID"] for c in row.get("__children", [])]
-        info["Holder PIDs"] = ",".join(str(pid) for pid in holders if pid is not None) or None
+        holders = [row["Holder PID"]] + [
+            c["Holder PID"] for c in row.get("__children", [])
+        ]
+        info["Holder PIDs"] = (
+            ",".join(str(pid) for pid in holders if pid is not None) or None
+        )
         with open(os.path.join(outdir, row["File output"]), "rb") as handle:
             data = handle.read()
         hashes = page_hashes(data, obj["npages"])
         match = sum(1 for got, want in zip(hashes, obj["sha256"]) if got == want)
         info["dump_pages_match"] = match
         info["dump_size_ok"] = len(data) == obj["size"]
-        info["file_sha256_column_ok"] = row["SHA-256"] == hashlib.sha256(data).hexdigest()
+        info["file_sha256_column_ok"] = (
+            row["SHA-256"] == hashlib.sha256(data).hexdigest()
+        )
         info["first_mismatch"] = next(
             (i for i, (g, w) in enumerate(zip(hashes, obj["sha256"])) if g != w), None
         )
@@ -183,7 +213,10 @@ def main() -> None:
                 continue
             swapped = page["Swap type"] is not None
             orders[f"{'value' if swapped else 'folio'}:{page['Entry order']}"] = (
-                orders.get(f"{'value' if swapped else 'folio'}:{page['Entry order']}", 0) + 1
+                orders.get(
+                    f"{'value' if swapped else 'folio'}:{page['Entry order']}", 0
+                )
+                + 1
             )
             if swapped == (not mincore[i]):
                 state_ok += 1
@@ -199,7 +232,9 @@ def main() -> None:
 
     if not args.no_stock:
         stock = {}
-        files, seconds, _, _ = run_vol(["linux.pagecache.Files"], *common, plugins=False)
+        files, seconds, _, _ = run_vol(
+            ["linux.pagecache.Files"], *common, plugins=False
+        )
         listed = {}
         for row in files:
             path = row.get("FilePath") or row.get("File Path") or row.get("Path")
@@ -212,7 +247,9 @@ def main() -> None:
             entry = {"listed_by_Files": path in listed}
             if path in listed:
                 row = listed[path]
-                entry["cached_pages_column"] = row.get("Cached Pages", row.get("CachedPages"))
+                entry["cached_pages_column"] = row.get(
+                    "Cached Pages", row.get("CachedPages")
+                )
             if obj.get("path"):
                 found, err, matches = stock_dump(["--find", path], common, obj)
                 entry["find_rows"] = found
@@ -220,11 +257,15 @@ def main() -> None:
                 entry["pages_hash_match_by_path"] = len(matches)
             else:
                 entry["pages_hash_match_by_path"] = 0
-                entry["note"] = "memfd: on shm_mnt, so linux.pagecache.Files never lists it"
+                entry["note"] = (
+                    "memfd: on shm_mnt, so linux.pagecache.Files never lists it"
+                )
             ours = by_path.get(path, [])
             if len(ours) == 1:
                 # Stock InodePages given the inode address that ShmemFiles found.
-                found, err, matches = stock_dump(["--inode", str(ours[0]["Inode"])], common, obj)
+                found, err, matches = stock_dump(
+                    ["--inode", str(ours[0]["Inode"])], common, obj
+                )
                 entry["given_inode_rows"] = found
                 entry["given_inode_error"] = err
                 entry["pages_hash_match_given_inode"] = len(matches)

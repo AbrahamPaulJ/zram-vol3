@@ -32,7 +32,9 @@ def tree(nodes):
 def walk(head, nodes):
     errors = []
     found = list(
-        xarray.walk(head, tree(nodes), 64, on_error=lambda node, excp: errors.append(node))
+        xarray.walk(
+            head, tree(nodes), 64, on_error=lambda node, excp: errors.append(node)
+        )
     )
     return [(e.index, e.order, e.value) for e in found], errors
 
@@ -51,7 +53,14 @@ def test_values_folios_and_internal_entries_in_one_node():
     nodes = {
         NODE: (
             0,
-            {0: FOLIO, 1: v1, 3: xarray.RETRY_ENTRY, 4: xarray.ZERO_ENTRY, 5: v2, 7: sibling(2)},
+            {
+                0: FOLIO,
+                1: v1,
+                3: xarray.RETRY_ENTRY,
+                4: xarray.ZERO_ENTRY,
+                5: v2,
+                7: sibling(2),
+            },
         )
     }
     found, errors = walk(NODE + 2, nodes)
@@ -140,7 +149,10 @@ def load(head, index, nodes):
 def test_load_resolves_siblings_and_descends():
     leaf = NODE + 0x1000
     value = xarray.make_swap_entry(0, 9)
-    nodes = {NODE: (6, {1: leaf + 2}), leaf: (0, {4: FOLIO, 5: sibling(4), 6: sibling(4), 9: value})}
+    nodes = {
+        NODE: (6, {1: leaf + 2}),
+        leaf: (0, {4: FOLIO, 5: sibling(4), 6: sibling(4), 9: value}),
+    }
     assert load(NODE + 2, 64 + 4, nodes) == FOLIO
     assert load(NODE + 2, 64 + 6, nodes) == FOLIO  # sibling slot -> the slot it names
     assert load(NODE + 2, 64 + 9, nodes) == value
@@ -162,7 +174,9 @@ def test_load_retry_and_zero_entries_are_empty_not_siblings():
     }
     assert load(NODE + 2, 3, nodes) == 0
     assert load(NODE + 2, 4, nodes) == 0
-    assert not xarray.is_sibling(xarray.RETRY_ENTRY) and not xarray.is_sibling(xarray.ZERO_ENTRY)
+    assert not xarray.is_sibling(xarray.RETRY_ENTRY) and not xarray.is_sibling(
+        xarray.ZERO_ENTRY
+    )
     assert xarray.is_sibling(sibling(0)) and xarray.is_sibling(sibling(62))
 
 

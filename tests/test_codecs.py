@@ -34,7 +34,9 @@ def _cases(algorithms, page_only=False):
         for page, stream in zip(PAGES, FIXTURE["streams"][algo]):
             if page_only and page["size"] != 4096:
                 continue
-            yield pytest.param(algo, page, base64.b64decode(stream), id=f"{algo}-{page['name']}")
+            yield pytest.param(
+                algo, page, base64.b64decode(stream), id=f"{algo}-{page['name']}"
+            )
 
 
 LZO_ALGOS = ["kernel-lzo", "kernel-lzo-rle", "liblzo-1", "liblzo-999"]
@@ -81,7 +83,10 @@ def test_registry_lzo_rle_page():
     names = [p["name"] for p in PAGES]
     i = names.index("heap0")
     stream = base64.b64decode(FIXTURE["streams"]["kernel-lzo-rle"][i])
-    assert hashlib.sha256(codecs.decompress("lzo-rle", stream)).hexdigest() == PAGES[i]["sha256"]
+    assert (
+        hashlib.sha256(codecs.decompress("lzo-rle", stream)).hexdigest()
+        == PAGES[i]["sha256"]
+    )
 
 
 def test_registry_rejects_wrong_size():
@@ -114,7 +119,10 @@ def test_lz4_falls_back_to_pure_python(monkeypatch):
     i = names.index("text0")
     stream = base64.b64decode(FIXTURE["streams"]["lz4"][i])
     assert codecs.backend("lz4") == "pure Python"
-    assert hashlib.sha256(codecs.decompress("lz4", stream)).hexdigest() == PAGES[i]["sha256"]
+    assert (
+        hashlib.sha256(codecs.decompress("lz4", stream)).hexdigest()
+        == PAGES[i]["sha256"]
+    )
 
 
 # Corrupt streams must raise, never return a partial page as if it were whole.
@@ -166,6 +174,8 @@ def test_lzo_minimal_streams():
 
 def test_lz4_corrupt_raises():
     with pytest.raises(lz4block.LZ4Error):
-        lz4block.decompress(bytes([0x10, 0x41, 0x05, 0x00]))  # offset 5 with 1 byte of output
+        lz4block.decompress(
+            bytes([0x10, 0x41, 0x05, 0x00])
+        )  # offset 5 with 1 byte of output
     with pytest.raises(lz4block.LZ4Error):
         lz4block.decompress(b"")

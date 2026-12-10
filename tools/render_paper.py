@@ -40,7 +40,9 @@ tmp = tempfile.mkdtemp()
 page = os.path.join(tmp, "paper.html")
 with open(page, "w", encoding="utf-8") as f:
     f.write(html)
-chrome = os.environ.get("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+chrome = os.environ.get(
+    "CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe"
+)
 subprocess.run(
     [
         chrome,

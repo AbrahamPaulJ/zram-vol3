@@ -88,9 +88,13 @@ def generate() -> List[Tuple[str, bytes]]:
         pattern = rng.randbytes(8)
         pages.append((f"pattern{i}", pattern * (PAGE // 8)))
     for i in range(4):
-        pages.append((f"halfzero{i}", bytes(PAGE // 2) + _text(rng, PAGE // 2, f"h{i}")))
+        pages.append(
+            (f"halfzero{i}", bytes(PAGE // 2) + _text(rng, PAGE // 2, f"h{i}"))
+        )
     for i in range(4):
-        pages.append((f"zerotail{i}", _text(rng, 100 + i * 700, f"z{i}").ljust(PAGE, b"\0")))
+        pages.append(
+            (f"zerotail{i}", _text(rng, 100 + i * 700, f"z{i}").ljust(PAGE, b"\0"))
+        )
     for i in range(8):
         pages.append((f"heap{i}", _heap(rng, PAGE)))
     for i, gap in enumerate([3, 8, 30, 300, 2100, 2500]):
@@ -106,7 +110,9 @@ def generate() -> List[Tuple[str, bytes]]:
     pages.append(("short_text21", _text(rng, 21, "s")))
     # Longer than 16 kB so LZO uses its M4 (16..48 kB distance) instruction.
     block = _text(rng, 3000, "far") + rng.randbytes(1000)
-    pages.append(("long48k", (block + _text(rng, 20000, "fill")) * 2 + bytes(3000) + block))
+    pages.append(
+        ("long48k", (block + _text(rng, 20000, "fill")) * 2 + bytes(3000) + block)
+    )
     return pages
 
 

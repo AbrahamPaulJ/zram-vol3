@@ -58,4 +58,6 @@ def test_not_swap_entries():
     assert swap_pte.decode(1 << 5) is None  # accessed only: pte_none (KNL erratum mask)
     assert swap_pte.decode(1 << 6) is None  # dirty only: pte_none
     assert swap_pte.decode(0x8000000012345067) is None  # present page
-    assert swap_pte.decode(0x8000000012345100) is None  # PROT_NONE page (bit 8, inverted PFN)
+    assert (
+        swap_pte.decode(0x8000000012345100) is None
+    )  # PROT_NONE page (bit 8, inverted PFN)

@@ -164,7 +164,9 @@ class ShmemReader:
         self.mount_points = mount_points or {}
         self._nr_swapfiles = self.layer.config.get("nr_swapfiles", None)
         inode_type = module.get_type("inode")
-        self._i_pages = module.get_type("address_space").relative_child_offset("i_pages")
+        self._i_pages = module.get_type("address_space").relative_child_offset(
+            "i_pages"
+        )
         self._i_sb_list = inode_type.relative_child_offset("i_sb_list")
         sb_type = module.get_type("super_block")
         self._s_list = sb_type.relative_child_offset("s_list")
@@ -207,15 +209,21 @@ class ShmemReader:
     def superblocks(self) -> List[int]:
         """Addresses of every superblock whose ``s_type`` is ``&shmem_fs_type``."""
         module = self.module
-        if not (module.has_symbol("super_blocks") and module.has_symbol("shmem_fs_type")):
-            vollog.info("ISF has no super_blocks / shmem_fs_type: shmem files not listed")
+        if not (
+            module.has_symbol("super_blocks") and module.has_symbol("shmem_fs_type")
+        ):
+            vollog.info(
+                "ISF has no super_blocks / shmem_fs_type: shmem files not listed"
+            )
             return []
         fs_type = self._canonical(module.get_absolute_symbol_address("shmem_fs_type"))
         found = []
         for node in self._list(module.get_absolute_symbol_address("super_blocks")):
             sb = node - self._s_list
             try:
-                superblock = module.object("super_block", offset=sb & self._mask, absolute=True)
+                superblock = module.object(
+                    "super_block", offset=sb & self._mask, absolute=True
+                )
                 if self._canonical(int(superblock.s_type) & self._mask) == fs_type:
                     found.append(sb)
             except exceptions.InvalidAddressException:
@@ -230,7 +238,9 @@ class ShmemReader:
             mnt = self._ptr(self.module.get_absolute_symbol_address("shm_mnt"))
             if not mnt:
                 return None
-            vfsmount = self.module.object("vfsmount", offset=mnt & self._mask, absolute=True)
+            vfsmount = self.module.object(
+                "vfsmount", offset=mnt & self._mask, absolute=True
+            )
             return self._canonical(int(vfsmount.mnt_sb) & self._mask)
         except (exceptions.InvalidAddressException, AttributeError):
             return None
@@ -244,7 +254,9 @@ class ShmemReader:
                 try:
                     for node in self._list(head):
                         found.add(
-                            self._canonical((node - self._swaplist + self._vfs_inode) & self._mask)
+                            self._canonical(
+                                (node - self._swaplist + self._vfs_inode) & self._mask
+                            )
                         )
                 except exceptions.InvalidAddressException as excp:
                     vollog.debug("shmem_swaplist unreadable: %s", excp)
@@ -275,15 +287,22 @@ class ShmemReader:
                 yield found
 
     def describe(
-        self, address: int, internal: Optional[int] = None, swaplist: Optional[Set[int]] = None
+        self,
+        address: int,
+        internal: Optional[int] = None,
+        swaplist: Optional[Set[int]] = None,
     ) -> Optional[ShmemFile]:
         """A :class:`ShmemFile` for the inode at ``address``, or None if it is not a regular file."""
         try:
-            inode = self.module.object("inode", offset=address & self._mask, absolute=True)
+            inode = self.module.object(
+                "inode", offset=address & self._mask, absolute=True
+            )
             if not stat.S_ISREG(int(inode.i_mode)):
                 return None
             sb = self._canonical(int(inode.i_sb) & self._mask)
-            superblock = self.module.object("super_block", offset=sb & self._mask, absolute=True)
+            superblock = self.module.object(
+                "super_block", offset=sb & self._mask, absolute=True
+            )
             device = kernel_dev(int(superblock.s_dev))
             size = int(inode.i_size)
             ino = int(inode.i_ino)
@@ -389,7 +408,9 @@ class ShmemReader:
 
     def entries(self, shmem_file: ShmemFile) -> Iterator[xarray.Entry]:
         """Canonical XArray entries of the file's page cache."""
-        inode = self.module.object("inode", offset=shmem_file.inode & self._mask, absolute=True)
+        inode = self.module.object(
+            "inode", offset=shmem_file.inode & self._mask, absolute=True
+        )
         mapping = int(inode.i_mapping)
         if not mapping:
             return iter(())
@@ -417,11 +438,15 @@ class ShmemReader:
                     break
                 if entry.is_value:
                     swap_type, offset = xarray.swap_entry(entry.value)
-                    yield self._swapped_page(index, entry.order, swap_type, offset + j, read)
+                    yield self._swapped_page(
+                        index, entry.order, swap_type, offset + j, read
+                    )
                 else:
                     yield self._resident_page(index, entry.order, entry.value, j, read)
 
-    def _resident_page(self, index: int, order: int, folio: int, j: int, read: bool) -> ShmemPage:
+    def _resident_page(
+        self, index: int, order: int, folio: int, j: int, read: bool
+    ) -> ShmemPage:
         delta = self._canonical(folio & self._mask) - self.vmemmap
         if delta < 0 or delta % self.page_struct_size:
             return ShmemPage(
@@ -435,7 +460,9 @@ class ShmemReader:
                     self.physical, pfn << kernel.PAGE_SHIFT, kernel.PAGE_SIZE
                 )
             except exceptions.InvalidAddressException as excp:
-                return ShmemPage(index, SOURCE_UNREADABLE, order, pfn=pfn, error=str(excp))
+                return ShmemPage(
+                    index, SOURCE_UNREADABLE, order, pfn=pfn, error=str(excp)
+                )
         return ShmemPage(index, SOURCE_RESIDENT, order, pfn=pfn, data=data)
 
     def swap_layer(self, swap_type: int):

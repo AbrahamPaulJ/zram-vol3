@@ -44,7 +44,9 @@ def _kernel_requirements() -> List[interfaces.configuration.RequirementInterface
             name="kernel", description="Linux kernel", architectures=["Intel64"]
         ),
         _utilities_requirement(),
-        requirements.VersionRequirement(name="pslist", component=pslist.PsList, version=(4, 0, 0)),
+        requirements.VersionRequirement(
+            name="pslist", component=pslist.PsList, version=(4, 0, 0)
+        ),
     ]
 
 
@@ -56,18 +58,23 @@ def _mountinfo_requirement() -> interfaces.configuration.RequirementInterface:
 
 def _write(plugin: interfaces.plugins.PluginInterface, name: str, data: bytes) -> str:
     """Writes ``data`` with the plugin's file handler; returns the name the framework kept."""
-    with plugin.open(interfaces.plugins.FileHandlerInterface.sanitize_filename(name)) as handle:
+    with plugin.open(
+        interfaces.plugins.FileHandlerInterface.sanitize_filename(name)
+    ) as handle:
         handle.write(data)
     return handle.preferred_filename
 
 
 def _absent(
-    value: Optional[Any], absent: Type[interfaces.renderers.BaseAbsentValue] = renderers.NotAvailableValue
+    value: Optional[Any],
+    absent: Type[interfaces.renderers.BaseAbsentValue] = renderers.NotAvailableValue,
 ) -> Any:
     return absent() if value is None else value
 
 
-def _stat(device: zram_support.ZramDevice, name: str) -> Union[int, interfaces.renderers.BaseAbsentValue]:
+def _stat(
+    device: zram_support.ZramDevice, name: str
+) -> Union[int, interfaces.renderers.BaseAbsentValue]:
     """A ``struct zram_stats`` counter (atomic64_t), or an absent value if this kernel lacks it."""
     stats = device.zram.stats
     if not stats.has_member(name):
@@ -91,7 +98,9 @@ class Devices(interfaces.plugins.PluginInterface):
         ]
 
     def _generator(self):
-        for area, device in ZramUtilities.zram_devices(self.context, self.config["kernel"]):
+        for area, device in ZramUtilities.zram_devices(
+            self.context, self.config["kernel"]
+        ):
             algorithms = device.algorithms
             # One column per priority; N/A where no algorithm is set or comp_algs has one entry.
             recompression = tuple(
@@ -151,7 +160,10 @@ class Devices(interfaces.plugins.PluginInterface):
 def _process_requirements() -> List[interfaces.configuration.RequirementInterface]:
     return _kernel_requirements() + [
         requirements.ListRequirement(
-            name="pid", description="Process IDs to include", element_type=int, optional=True
+            name="pid",
+            description="Process IDs to include",
+            element_type=int,
+            optional=True,
         ),
     ]
 
@@ -162,7 +174,9 @@ def _tasks(
     pids: Optional[List[int]],
 ) -> Iterator[interfaces.objects.ObjectInterface]:
     filter_func = pslist.PsList.create_pid_filter(pids)
-    return pslist.PsList.list_tasks(context, kernel_module_name, filter_func=filter_func)
+    return pslist.PsList.list_tasks(
+        context, kernel_module_name, filter_func=filter_func
+    )
 
 
 class Pages(interfaces.plugins.PluginInterface):
@@ -192,12 +206,20 @@ class Pages(interfaces.plugins.PluginInterface):
         for task in _tasks(self.context, kernel_name, self.config.get("pid", None)):
             pid = int(task.pid)
             comm = utility.array_to_string(task.comm)
-            for proc_layer, address, kind, entry in ZramUtilities.process_pages(self.context, task):
+            for proc_layer, address, kind, entry in ZramUtilities.process_pages(
+                self.context, task
+            ):
                 if kind != layers.PAGE_SWAP:
                     continue
                 swap_type, swap_offset = swap_pte.decode(entry)
-                row = self._row(proc_layer, swap_type, swap_offset, nr_swapfiles, pid, address)
-                yield (0, (pid, comm, format_hints.Hex(address), swap_type, swap_offset) + row)
+                row = self._row(
+                    proc_layer, swap_type, swap_offset, nr_swapfiles, pid, address
+                )
+                yield (
+                    0,
+                    (pid, comm, format_hints.Hex(address), swap_type, swap_offset)
+                    + row,
+                )
 
     def _row(
         self,
@@ -215,7 +237,11 @@ class Pages(interfaces.plugins.PluginInterface):
                 state = "not a swap device"
             else:
                 state = "disk swap"
-            return (state,) + tuple(absent() for _ in range(7)) + (renderers.NotApplicableValue(),)
+            return (
+                (state,)
+                + tuple(absent() for _ in range(7))
+                + (renderers.NotApplicableValue(),)
+            )
         swap_layer = self.context.layers[swap_name]
         cached_pfn = swap_layer.swap_cache_pfn(swap_offset)
         if cached_pfn is not None:
@@ -242,7 +268,9 @@ class Pages(interfaces.plugins.PluginInterface):
             else absent()
         )
         handle = (
-            format_hints.Hex(slot.handle) if slot.state != zram_support.STATE_SAME else absent()
+            format_hints.Hex(slot.handle)
+            if slot.state != zram_support.STATE_SAME
+            else absent()
         )
         try:
             page = device.read_slot(swap_offset)
@@ -259,14 +287,26 @@ class Pages(interfaces.plugins.PluginInterface):
         encoding = evidence.encoding if evidence else absent()
         digest = hashlib.sha256(page.data).hexdigest()
         file_output = self._dump(page.data, pid, address, swap_type, swap_offset)
-        return (slot.state, algorithm, size, handle, pfn, index, encoding, digest, file_output)
+        return (
+            slot.state,
+            algorithm,
+            size,
+            handle,
+            pfn,
+            index,
+            encoding,
+            digest,
+            file_output,
+        )
 
     def _dump(
         self, data: bytes, pid: int, address: int, swap_type: int, swap_offset: int
     ) -> Union[str, interfaces.renderers.BaseAbsentValue]:
         if not self.config.get("dump", False):
             return renderers.NotApplicableValue()
-        return _write(self, f"pid.{pid}.{address:#x}.zram{swap_type}.{swap_offset}.page", data)
+        return _write(
+            self, f"pid.{pid}.{address:#x}.zram{swap_type}.{swap_offset}.page", data
+        )
 
     def run(self):
         return renderers.TreeGrid(
@@ -326,7 +366,9 @@ class Coverage(interfaces.plugins.PluginInterface):
                 ),
                 0,
             )
-            for proc_layer, _, kind, entry in ZramUtilities.process_pages(self.context, task):
+            for proc_layer, _, kind, entry in ZramUtilities.process_pages(
+                self.context, task
+            ):
                 if kind == layers.PAGE_RESIDENT:
                     counts["resident"] += 1
                 elif kind == layers.PAGE_OTHER:
@@ -444,7 +486,9 @@ def _owner_requirements() -> List[interfaces.configuration.RequirementInterface]
 
 
 def _owner_index(
-    context: interfaces.context.ContextInterface, kernel_module_name: str, no_owners: bool
+    context: interfaces.context.ContextInterface,
+    kernel_module_name: str,
+    no_owners: bool,
 ) -> Tuple[Optional[owners.SlotOwnerIndex], owners.SwapCgroups]:
     if no_owners:
         return None, owners.SwapCgroups(context.modules[kernel_module_name])
@@ -489,13 +533,20 @@ class Slots(interfaces.plugins.PluginInterface):
                     digest = hashlib.sha256(page.data).hexdigest()
                     if self.config.get("dump", False):
                         file_output = _write(
-                            self, f"zram{area.swap_type}.slot{slot.index}.page", page.data
+                            self,
+                            f"zram{area.swap_type}.slot{slot.index}.page",
+                            page.data,
                         )
                 except zram_support.ZramError as excp:
-                    state = excp.state if slot.state in zram_support.READABLE_STATES else slot.state
+                    state = (
+                        excp.state
+                        if slot.state in zram_support.READABLE_STATES
+                        else slot.state
+                    )
                 size = (
                     slot.size
-                    if slot.state in (zram_support.STATE_COMPRESSED, zram_support.STATE_HUGE)
+                    if slot.state
+                    in (zram_support.STATE_COMPRESSED, zram_support.STATE_HUGE)
                     else absent()
                 )
                 base = (
@@ -514,9 +565,16 @@ class Slots(interfaces.plugins.PluginInterface):
                 cgroup = cgroups.cgroup(area.swap_type, slot.index)
                 if index is None:
                     no_owner = (renderers.NotAvailableValue(),) * 7
-                    yield 0, base + no_owner + (_absent(cgroup, renderers.NotAvailableValue),)
+                    yield (
+                        0,
+                        base
+                        + no_owner
+                        + (_absent(cgroup, renderers.NotAvailableValue),),
+                    )
                     continue
-                found = ZramUtilities.slot_owners(index, swap_layer, area.swap_type, slot.index)
+                found = ZramUtilities.slot_owners(
+                    index, swap_layer, area.swap_type, slot.index
+                )
                 for depth, owner in enumerate(found):
                     yield min(depth, 1), base + _owner_columns(owner, cgroup)
 
@@ -602,14 +660,24 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
             self.context, self.config["kernel"], self.config.get("pid", None)
         ):
             counts = dict.fromkeys(
-                ("resident", "swapped", "recovered", "swap cache", "unreadable", "pages"), 0
+                (
+                    "resident",
+                    "swapped",
+                    "recovered",
+                    "swap cache",
+                    "unreadable",
+                    "pages",
+                ),
+                0,
             )
             digest = hashlib.sha256()
             handle_out = None
             file_output = absent()
             if dump:
                 name = f"shmem.{shmem_file.inode:#x}.{shmem_file.name or 'noname'}.dmp"
-                handle_out = self.open(interfaces.plugins.FileHandlerInterface.sanitize_filename(name))
+                handle_out = self.open(
+                    interfaces.plugins.FileHandlerInterface.sanitize_filename(name)
+                )
             try:
                 position = 0
                 size = shmem_file.size
@@ -647,7 +715,11 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
                     handle_out.close()
                     file_output = handle_out.preferred_filename
             holes = shmem_file.npages - counts["pages"]
-            sha = digest.hexdigest() if not counts["unreadable"] else renderers.UnreadableValue()
+            sha = (
+                digest.hexdigest()
+                if not counts["unreadable"]
+                else renderers.UnreadableValue()
+            )
             identity = (
                 format_hints.Hex(shmem_file.superblock),
                 shmem_file.device,
@@ -678,7 +750,12 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
             )
             # Further holders: the file's identity again, the counts only on the file's own row.
             for pid in pids[1:]:
-                yield 1, identity + tuple(absent() for _ in range(10)) + (pid, absent(), absent())
+                yield (
+                    1,
+                    identity
+                    + tuple(absent() for _ in range(10))
+                    + (pid, absent(), absent()),
+                )
 
     def run(self):
         return renderers.TreeGrid(
@@ -736,7 +813,9 @@ class ShmemPages(interfaces.plugins.PluginInterface):
                             page.order,
                             _absent(page.swap_type, absent),
                             _absent(page.swap_offset, absent),
-                            format_hints.Hex(page.pfn) if page.pfn is not None else absent(),
+                            format_hints.Hex(page.pfn)
+                            if page.pfn is not None
+                            else absent(),
                             hashlib.sha256(page.data).hexdigest()
                             if page.readable
                             else renderers.UnreadableValue(),
@@ -772,13 +851,17 @@ if yarascan is not None:
         _version = (1, 0, 0)
 
         @classmethod
-        def get_requirements(cls) -> List[interfaces.configuration.RequirementInterface]:
+        def get_requirements(
+            cls,
+        ) -> List[interfaces.configuration.RequirementInterface]:
             return (
                 _owner_requirements()
                 + yarascan.YaraScan.get_yarascan_option_requirements()
                 + [
                     requirements.VersionRequirement(
-                        name="yarascanner", component=yarascan.YaraScanner, version=(2, 1, 1)
+                        name="yarascanner",
+                        component=yarascan.YaraScanner,
+                        version=(2, 1, 1),
                     ),
                     requirements.VersionRequirement(
                         name="yarascan", component=yarascan.YaraScan, version=(2, 0, 0)

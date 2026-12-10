@@ -110,7 +110,9 @@ class SwapCgroups:
         return self._ctrls[swap_type]
 
     def _ptr(self, address: int) -> int:
-        return int.from_bytes(self.layer.read(address & self._mask, self._pointer_size), "little")
+        return int.from_bytes(
+            self.layer.read(address & self._mask, self._pointer_size), "little"
+        )
 
     def memcg_id(self, swap_type: int, offset: int) -> Optional[int]:
         """The memcg id recorded for (type, offset); None when there is no record or no map.
@@ -126,7 +128,9 @@ class SwapCgroups:
         table, length = ctrl
         try:
             if self.layout == "array":
-                raw = self.layer.read((table + offset * MEMCG_ID_SIZE) & self._mask, MEMCG_ID_SIZE)
+                raw = self.layer.read(
+                    (table + offset * MEMCG_ID_SIZE) & self._mask, MEMCG_ID_SIZE
+                )
             else:
                 page_index = offset // self._ids_per_page
                 key = (swap_type, page_index)
@@ -144,7 +148,8 @@ class SwapCgroups:
                     return None
                 raw = self.module.context.layers.read(
                     self._physical,
-                    (pfn << kernel.PAGE_SHIFT) + (offset % self._ids_per_page) * MEMCG_ID_SIZE,
+                    (pfn << kernel.PAGE_SHIFT)
+                    + (offset % self._ids_per_page) * MEMCG_ID_SIZE,
                     MEMCG_ID_SIZE,
                 )
         except exceptions.InvalidAddressException:
@@ -172,7 +177,9 @@ class SwapCgroups:
                 for entry in walker.entries(head):
                     if entry.is_value or xarray.is_internal(entry.value):
                         continue
-                    self._memcgs[entry.index + base] = self._canonical(entry.value & self._mask)
+                    self._memcgs[entry.index + base] = self._canonical(
+                        entry.value & self._mask
+                    )
             except exceptions.InvalidAddressException as excp:
                 vollog.debug("memcg id map unreadable: %s", excp)
         return self._memcgs
@@ -190,7 +197,9 @@ class SwapCgroups:
         if address is None:
             return None
         try:
-            memcg = self.module.object("mem_cgroup", offset=address & self._mask, absolute=True)
+            memcg = self.module.object(
+                "mem_cgroup", offset=address & self._mask, absolute=True
+            )
             recorded = memcg.id
             if hasattr(recorded, "has_member") and recorded.has_member("id"):
                 recorded = recorded.id
@@ -203,7 +212,9 @@ class SwapCgroups:
                 if not node:
                     break
                 kn = node.dereference()
-                parts.append(utility.pointer_to_string(kn.name, _NAME_MAX) if kn.name else "")
+                parts.append(
+                    utility.pointer_to_string(kn.name, _NAME_MAX) if kn.name else ""
+                )
                 node = kn.member("__parent") if kn.has_member("__parent") else kn.parent
             names = [p for p in reversed(parts) if p]
             return "/" + "/".join(names)
@@ -219,7 +230,12 @@ class SlotOwnerIndex:
 
     def __init__(self) -> None:
         self._owners: Dict[Tuple[int, int], List[Owner]] = {}
-        self.stats = {"processes": 0, "process slots": 0, "shmem files": 0, "shmem slots": 0}
+        self.stats = {
+            "processes": 0,
+            "process slots": 0,
+            "shmem files": 0,
+            "shmem slots": 0,
+        }
 
     def add(self, swap_type: int, offset: int, owner: Owner) -> None:
         self._owners.setdefault((swap_type, offset), []).append(owner)
@@ -230,7 +246,9 @@ class SlotOwnerIndex:
     def __len__(self) -> int:
         return len(self._owners)
 
-    def add_processes(self, context: interfaces.context.ContextInterface, tasks: Iterable) -> None:
+    def add_processes(
+        self, context: interfaces.context.ContextInterface, tasks: Iterable
+    ) -> None:
         """(a): every swap PTE of every task with an ``mm`` (each ``mm`` once)."""
         from volatility3.framework.objects import utility
 
@@ -247,7 +265,9 @@ class SlotOwnerIndex:
                 seen_mm.add(mm)
                 pid = int(task.pid)
                 comm = (
-                    task.comm if isinstance(task.comm, str) else utility.array_to_string(task.comm)
+                    task.comm
+                    if isinstance(task.comm, str)
+                    else utility.array_to_string(task.comm)
                 )
                 proc_layer = context.layers[task.add_process_layer()]
             except exceptions.InvalidAddressException:
@@ -267,10 +287,15 @@ class SlotOwnerIndex:
                     decoded = swap_pte.decode(entry)
                     if decoded is None:
                         continue
-                    self.add(*decoded, Owner(OWNER_PROCESS, pid=pid, comm=comm, address=address))
+                    self.add(
+                        *decoded,
+                        Owner(OWNER_PROCESS, pid=pid, comm=comm, address=address),
+                    )
                     self.stats["process slots"] += 1
 
-    def add_shmem(self, reader: "shmem.ShmemReader", files: Iterable["shmem.ShmemFile"]) -> None:
+    def add_shmem(
+        self, reader: "shmem.ShmemReader", files: Iterable["shmem.ShmemFile"]
+    ) -> None:
         """(b): every swapped page of every shmem file."""
         for shmem_file in files:
             if not shmem_file.on_swaplist and not shmem_file.swapped:

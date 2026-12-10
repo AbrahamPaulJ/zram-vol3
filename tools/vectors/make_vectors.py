@@ -45,7 +45,9 @@ OUTPUT = os.path.join(
 
 def kernel_lzo(command: str, inputs):
     packed = page_source.pack(inputs)
-    result = subprocess.run(shlex.split(command), input=packed, capture_output=True, check=True)
+    result = subprocess.run(
+        shlex.split(command), input=packed, capture_output=True, check=True
+    )
     data = result.stdout
     pos = 0
     lzo_out, rle_out = [], []
@@ -71,7 +73,9 @@ def main() -> None:
     streams = {}
 
     if args.kernel_lzo:
-        streams["kernel-lzo"], streams["kernel-lzo-rle"] = kernel_lzo(args.kernel_lzo, inputs)
+        streams["kernel-lzo"], streams["kernel-lzo-rle"] = kernel_lzo(
+            args.kernel_lzo, inputs
+        )
 
     try:
         import lzo  # python-lzo (GPL): used here only to generate data, never imported by the plugin
@@ -86,12 +90,14 @@ def main() -> None:
 
     streams["lz4"] = [lz4.block.compress(d, store_size=False) for _, d in inputs]
     streams["lz4hc"] = [
-        lz4.block.compress(d, mode="high_compression", store_size=False) for _, d in inputs
+        lz4.block.compress(d, mode="high_compression", store_size=False)
+        for _, d in inputs
     ]
     with_size = zstandard.ZstdCompressor(level=3, write_content_size=True)
     without_size = zstandard.ZstdCompressor(level=1, write_content_size=False)
     streams["zstd"] = [
-        (with_size if i % 2 == 0 else without_size).compress(d) for i, (_, d) in enumerate(inputs)
+        (with_size if i % 2 == 0 else without_size).compress(d)
+        for i, (_, d) in enumerate(inputs)
     ]
     streams["deflate"] = []
     for _, d in inputs:
@@ -104,7 +110,8 @@ def main() -> None:
             for name, d in inputs
         ],
         "streams": {
-            algo: [base64.b64encode(s).decode() for s in out] for algo, out in streams.items()
+            algo: [base64.b64encode(s).decode() for s in out]
+            for algo, out in streams.items()
         },
     }
     os.makedirs(os.path.dirname(OUTPUT), exist_ok=True)

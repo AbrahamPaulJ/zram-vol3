@@ -35,9 +35,16 @@ def _cgroup_types(layout):
         "kernfs_node": {
             "kind": "struct",
             "size": 136,
-            "fields": {parent: _f(8, _p(_s("kernfs_node"))), "name": _f(16, _p(_b("char")))},
+            "fields": {
+                parent: _f(8, _p(_s("kernfs_node"))),
+                "name": _f(16, _p(_b("char"))),
+            },
         },
-        "cgroup": {"kind": "struct", "size": 512, "fields": {"kn": _f(248, _p(_s("kernfs_node")))}},
+        "cgroup": {
+            "kind": "struct",
+            "size": 512,
+            "fields": {"kn": _f(248, _p(_s("kernfs_node")))},
+        },
         "cgroup_subsys_state": {
             "kind": "struct",
             "size": 200,
@@ -55,9 +62,16 @@ def _cgroup_types(layout):
         "idr": {
             "kind": "struct",
             "size": 24,
-            "fields": {"idr_rt": _f(0, _s("xarray")), "idr_base": _f(16, _b("unsigned int"))},
+            "fields": {
+                "idr_rt": _f(0, _s("xarray")),
+                "idr_base": _f(16, _b("unsigned int")),
+            },
         },
-        "atomic_t": {"kind": "struct", "size": 4, "fields": {"counter": _f(0, _b("int"))}},
+        "atomic_t": {
+            "kind": "struct",
+            "size": 4,
+            "fields": {"counter": _f(0, _b("int"))},
+        },
     }
     if layout == "pages":
         types["swap_cgroup_ctrl"] = {
@@ -112,7 +126,12 @@ def build_cgroups(layout, idr_base=1, id_table=None):
         m.write_u32(address + 200, memcg_id)
         return address
 
-    memcgs = {1: memcg(1, root), 7: memcg(7, service), 9: memcg(9, user), 12: memcg(5, user)}
+    memcgs = {
+        1: memcg(1, root),
+        7: memcg(7, service),
+        9: memcg(9, user),
+        12: memcg(5, user),
+    }
     xa_node = m.kalloc(576)
     m.write(xa_node, bytes([0]))
     base = idr_base if layout == "pages" else 0
@@ -140,7 +159,10 @@ def build_cgroups(layout, idr_base=1, id_table=None):
             m.write_phys(pfn, (slot % 2048) * 2, memcg_id.to_bytes(2, "little"))
         m.write_u64(ctrl, table)
         m.write_u64(ctrl + 8, 2)
-        m.symbols["swap_cgroup_ctrl"] = (ctrl, synthetic._array(23, _s("swap_cgroup_ctrl")))
+        m.symbols["swap_cgroup_ctrl"] = (
+            ctrl,
+            synthetic._array(23, _s("swap_cgroup_ctrl")),
+        )
     else:
         array_pfn = m.alloc_pfn()
         array = m.kva(array_pfn)
@@ -148,7 +170,10 @@ def build_cgroups(layout, idr_base=1, id_table=None):
             if slot * 2 < 4096:
                 m.write(array + slot * 2, memcg_id.to_bytes(2, "little"))
         m.write_u64(ctrl, array)
-        m.symbols["swap_cgroup_ctrl"] = (ctrl, synthetic._array(24, _s("swap_cgroup_ctrl")))
+        m.symbols["swap_cgroup_ctrl"] = (
+            ctrl,
+            synthetic._array(24, _s("swap_cgroup_ctrl")),
+        )
     context, layer_name, table = m.build()
     module = context.module(table, layer_name, offset=0)
     return owners.SwapCgroups(module)
@@ -224,7 +249,9 @@ def test_process_owner_index():
     for i, slot in enumerate([1, 2, 3], start=1):
         m.set_pte(pml4, BASE + i * 4096, swap_pte.encode(0, slot))
     m.set_pte(pml4, BASE + 4 * 4096, swap_pte.encode(1, 9))
-    m.set_pte(pml4, BASE + 5 * 4096, swap_pte.encode(29, 1))  # migration-type entry: still decoded
+    m.set_pte(
+        pml4, BASE + 5 * 4096, swap_pte.encode(29, 1)
+    )  # migration-type entry: still decoded
     context, layer_name, table = m.build()
     assert automagic.install(context, layer_name, table, 0) == [0]
     proc = process_layer(context, layer_name, pml4)
@@ -276,13 +303,19 @@ def test_plugins_require_the_versioned_helpers():
     from volatility3.plugins.linux import zram as zram_plugins
     from volatility3.plugins.zram_support.utilities import ZramUtilities
 
-    plugins = [zram_plugins.Devices, zram_plugins.Pages, zram_plugins.Coverage, zram_plugins.Slots]
+    plugins = [
+        zram_plugins.Devices,
+        zram_plugins.Pages,
+        zram_plugins.Coverage,
+        zram_plugins.Slots,
+    ]
     plugins += [zram_plugins.ShmemFiles, zram_plugins.ShmemPages]
     for plugin in plugins:
         found = [
             r
             for r in plugin.get_requirements()
-            if isinstance(r, requirements.VersionRequirement) and r._component is ZramUtilities
+            if isinstance(r, requirements.VersionRequirement)
+            and r._component is ZramUtilities
         ]
         assert len(found) == 1, plugin
     assert ZramUtilities.version == (1, 0, 0)

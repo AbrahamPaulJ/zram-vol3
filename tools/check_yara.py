@@ -91,17 +91,25 @@ def main() -> None:
     other = collections.Counter()
     for row in ours:
         if row["Owner"] == "process":
-            ours_process[(row["PID"], row["Virtual address"], row["Rule"], row["Component"])] += 1
+            ours_process[
+                (row["PID"], row["Virtual address"], row["Rule"], row["Component"])
+            ] += 1
         else:
             other[row["Owner"]] += 1
 
     stock_swapped = {
-        key: n for key, n in stock_hits.items() if (key[0], key[1] - key[1] % PAGE) in swapped
+        key: n
+        for key, n in stock_hits.items()
+        if (key[0], key[1] - key[1] % PAGE) in swapped
     }
     both = sum(min(n, ours_process.get(key, 0)) for key, n in stock_swapped.items())
     only_stock = {k: n for k, n in stock_swapped.items() if k not in ours_process}
     only_ours = {k: n for k, n in ours_process.items() if k not in stock_hits}
-    crossing = {k: n for k, n in only_stock.items() if (k[0], k[1] - k[1] % PAGE + PAGE) in swapped}
+    crossing = {
+        k: n
+        for k, n in only_stock.items()
+        if (k[0], k[1] - k[1] % PAGE + PAGE) in swapped
+    }
     result = {
         "image": os.path.basename(args.image),
         "rules": os.path.basename(args.rules),
@@ -123,7 +131,11 @@ def main() -> None:
         },
         "swapped_pages": len(swapped),
     }
-    print(json.dumps({k: v for k, v in result.items() if not k.startswith("examples")}, indent=1))
+    print(
+        json.dumps(
+            {k: v for k, v in result.items() if not k.startswith("examples")}, indent=1
+        )
+    )
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(result, handle, indent=1)

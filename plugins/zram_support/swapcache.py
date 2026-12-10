@@ -90,7 +90,10 @@ class SwapCache:
     """Looks up (swap type, offset) in the kernel's swap cache."""
 
     def __init__(
-        self, module: interfaces.context.ModuleInterface, vmemmap_start: int, canonicalize
+        self,
+        module: interfaces.context.ModuleInterface,
+        vmemmap_start: int,
+        canonicalize,
     ) -> None:
         self._module = module
         self._vmemmap = vmemmap_start
@@ -104,9 +107,13 @@ class SwapCache:
         self._page_members: Optional[Dict[str, Tuple[int, int]]] = None
         self._uptodate_bit: Optional[int] = None
         if module.has_enumeration("pageflags"):
-            self._uptodate_bit = module.get_enumeration("pageflags").choices.get("PG_uptodate")
+            self._uptodate_bit = module.get_enumeration("pageflags").choices.get(
+                "PG_uptodate"
+            )
         if self._uptodate_bit is None:
-            vollog.debug("No PG_uptodate in the ISF: swap cache hits are used without the check")
+            vollog.debug(
+                "No PG_uptodate in the ISF: swap cache hits are used without the check"
+            )
         #: Swap cache folios found but refused because PG_uptodate was clear (read in progress).
         self.not_uptodate = 0
         self.scheme: Optional[str] = None
@@ -128,7 +135,9 @@ class SwapCache:
             self.scheme = SCHEME_TABLE
             self._init_table()
         else:
-            vollog.debug("No swapper_spaces and no swap table in the ISF: swap cache not checked")
+            vollog.debug(
+                "No swapper_spaces and no swap table in the ISF: swap cache not checked"
+            )
 
     @property
     def available(self) -> bool:
@@ -160,9 +169,9 @@ class SwapCache:
         self._chunk_shift = slots.bit_length() - 1
         self._chunk_mask = slots - 1
         # Member offsets for raw reads (one Volatility object per XArray step was the cost).
-        self._xa_head_offset = space_type.relative_child_offset("i_pages") + module.get_type(
-            "xarray"
-        ).relative_child_offset("xa_head")
+        self._xa_head_offset = space_type.relative_child_offset(
+            "i_pages"
+        ) + module.get_type("xarray").relative_child_offset("xa_head")
         self._nrpages_offset = None
         if space_type.has_member("nrpages"):
             self._nrpages_offset = space_type.relative_child_offset("nrpages")
@@ -184,7 +193,9 @@ class SwapCache:
             head,
             index,
             lambda node: self._layer.read(node + self._shift_offset, 1)[0],
-            lambda node, slot: self._pointer(node + self._slots_offset + slot * self._pointer_size),
+            lambda node, slot: self._pointer(
+                node + self._slots_offset + slot * self._pointer_size
+            ),
             self._chunk_mask + 1,
         )
 
@@ -239,7 +250,9 @@ class SwapCache:
                     )
                     if address:
                         clusters = self._pointer(address + self._cluster_info_offset)
-                        maximum = self._unsigned(address + self._max_offset, self._max_size)
+                        maximum = self._unsigned(
+                            address + self._max_offset, self._max_size
+                        )
                         if clusters:
                             info = (clusters, maximum)
                 except exceptions.InvalidAddressException:
@@ -275,7 +288,10 @@ class SwapCache:
                 # the right SWAPFILE_CLUSTER its first offset holds the same folio.
                 if first // cluster_slots != offset // cluster_slots:
                     continue
-                if self._table_folio(self.table_entry(swap_type, first, cluster_slots)) != folio:
+                if (
+                    self._table_folio(self.table_entry(swap_type, first, cluster_slots))
+                    != folio
+                ):
                     continue
             except exceptions.InvalidAddressException:
                 continue
@@ -301,7 +317,10 @@ class SwapCache:
         if self._page_members is None:
             head = self._module.object(object_type="page", offset=folio, absolute=True)
             self._page_members = {
-                attr: (head.member(attr=attr).vol.offset - head.vol.offset, head.member(attr=attr).vol.size)
+                attr: (
+                    head.member(attr=attr).vol.offset - head.vol.offset,
+                    head.member(attr=attr).vol.size,
+                )
                 for attr in ("private", "flags")
             }
         offset, size = self._page_members[name]
@@ -339,7 +358,9 @@ class SwapCache:
         if not uptodate:
             # Added to the swap cache, read not finished: its bytes are not the page yet.
             self.not_uptodate += 1
-            vollog.debug("swap cache folio %#x for offset %d is not uptodate", folio, offset)
+            vollog.debug(
+                "swap cache folio %#x for offset %d is not uptodate", folio, offset
+            )
             return None
         try:
             private = self._folio_private(entry)

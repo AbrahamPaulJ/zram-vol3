@@ -29,7 +29,9 @@ from volatility3.plugins.zram_support.codecs import lz4block, lzo  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=float, default=2.0)
-    parser.add_argument("--json", default=None, help="also write the rates to this file")
+    parser.add_argument(
+        "--json", default=None, help="also write the rates to this file"
+    )
     args = parser.parse_args()
     with lzma.open(
         os.path.join(HERE, "..", "tests", "vectors", "codec_vectors.json.xz"), "rt"
@@ -59,8 +61,16 @@ def main() -> None:
             lambda s: lzo.decompress(s),
             streams("kernel-lzo-rle", typical),
         ),
-        ("lzo (pure Python), all kinds", lambda s: lzo.decompress(s), streams("kernel-lzo")),
-        ("lz4 (pure Python), all kinds", lambda s: lz4block.decompress(s), streams("lz4")),
+        (
+            "lzo (pure Python), all kinds",
+            lambda s: lzo.decompress(s),
+            streams("kernel-lzo"),
+        ),
+        (
+            "lz4 (pure Python), all kinds",
+            lambda s: lz4block.decompress(s),
+            streams("lz4"),
+        ),
         (
             "lz4 (" + str(codecs.backend("lz4")) + ")",
             lambda s: codecs.decompress("lz4", s),
@@ -71,7 +81,11 @@ def main() -> None:
             lambda s: codecs.decompress("zstd", s),
             streams("zstd"),
         ),
-        ("deflate (zlib)", lambda s: codecs.decompress("deflate", s), streams("deflate")),
+        (
+            "deflate (zlib)",
+            lambda s: codecs.decompress("deflate", s),
+            streams("deflate"),
+        ),
     ]
     print(
         f"python {sys.version.split()[0]}, {len(streams('kernel-lzo-rle'))} page-sized streams per codec"

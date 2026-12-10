@@ -30,7 +30,9 @@ _NAMES = [p["name"] for p in _FIXTURE["pages"]]
 
 def vector(algo, name):
     i = _NAMES.index(name)
-    return base64.b64decode(_FIXTURE["streams"][algo][i]), _FIXTURE["pages"][i]["sha256"]
+    return base64.b64decode(_FIXTURE["streams"][algo][i]), _FIXTURE["pages"][i][
+        "sha256"
+    ]
 
 
 def populate(z):
@@ -46,7 +48,9 @@ def populate(z):
     class_index = synthetic.class_for(len(heap))
     size = 32 + class_index * 16
     # The object whose start lies in page 0 and whose end lies in page 1 of a 2-page zspage.
-    index = next(i for i in range(2 * 4096 // size) if size * i < 4096 < size * i + 8 + len(heap))
+    index = next(
+        i for i in range(2 * 4096 // size) if size * i < 4096 < size * i + 8 + len(heap)
+    )
     placed = z.store_object(2, heap, class_index, 2, index)
     assert placed["spans"]
     expected[2] = ("compressed", heap_sha)
@@ -71,7 +75,9 @@ def populate(z):
 
     if era.algs == "comp_algs":
         lz4_stream, lz4_sha = vector("lz4", "heap2")
-        z.store_object(8, lz4_stream, synthetic.class_for(len(lz4_stream)), 1, 2, priority=1)
+        z.store_object(
+            8, lz4_stream, synthetic.class_for(len(lz4_stream)), 1, 2, priority=1
+        )
         expected[8] = ("compressed", lz4_sha)
     return expected
 
@@ -147,7 +153,9 @@ def test_old_kernels_read_compressor_array():
 def test_encoding_found_when_guessed_wrong(era_name):
     """Start with the wrong encodings first: the header check must still find the right one."""
     era = synthetic.ERAS[era_name]
-    wrong_first = [e for e in kernel.ENCODINGS if e is not era.encoding] + [era.encoding]
+    wrong_first = [e for e in kernel.ENCODINGS if e is not era.encoding] + [
+        era.encoding
+    ]
     device, expected, _ = build_era(era_name, encodings=wrong_first)
     page = device.read_slot(1)
     assert hashlib.sha256(page.data).hexdigest() == expected[1][1]
@@ -224,7 +232,10 @@ def test_raw_and_bulk_slots_match_object_model(era_name):
 def test_encodings_fit_in_64_bits():
     for encoding in kernel.ENCODINGS:
         pfn_bits = encoding.physmem_bits - kernel.PAGE_SHIFT
-        assert pfn_bits + encoding.class_bits + encoding.index_bits + encoding.tag_bits == 64
+        assert (
+            pfn_bits + encoding.class_bits + encoding.index_bits + encoding.tag_bits
+            == 64
+        )
         top = encoding.encode((1 << pfn_bits) - 1, (1 << encoding.index_bits) - 1, 511)
         assert top < 1 << 64
 
@@ -239,9 +250,14 @@ def test_raw_page_and_zspage_reads_match_object_model(era_name):
         private, next_word = pool.page_words(zs_object.pfn)
         assert private == int(page.private)
         assert next_word == int(page.member(attr=pool._next_field))
-        zspage = device._module.object(object_type="zspage", offset=private, absolute=True)
+        zspage = device._module.object(
+            object_type="zspage", offset=private, absolute=True
+        )
         magic, class_index, huge = pool.zspage_info(private)
-        assert (magic, class_index) == (int(zspage.magic), int(zspage.member(attr="class")))
+        assert (magic, class_index) == (
+            int(zspage.magic),
+            int(zspage.member(attr="class")),
+        )
         if zspage.has_member("huge"):
             assert huge == bool(zspage.huge)
         else:
@@ -262,7 +278,12 @@ def test_huge_is_decided_by_size_not_flag(era_name):
     context, layer, table = m.build()
     module = context.module(table, layer, offset=0)
     device = zram.ZramDevice(
-        context, module, z.zram, "memory", zram.vmemmap_start(module), kernel.encoding_order(era.version)
+        context,
+        module,
+        z.zram,
+        "memory",
+        zram.vmemmap_start(module),
+        kernel.encoding_order(era.version),
     )
     assert device.slot(7).state == zram.STATE_COMPRESSED
     assert device.slot(7).algorithm is not None

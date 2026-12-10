@@ -100,7 +100,13 @@ def main() -> None:
         "slots_by_first_owner_kind": dict(kinds),
         "slots_with_several_owners": shared,
         "slots_not_owned_by_a_page": [
-            [key[0], key[1], owners[0]["Owner"], owners[0]["Cgroup"], owners[0]["State"]]
+            [
+                key[0],
+                key[1],
+                owners[0]["Owner"],
+                owners[0]["Cgroup"],
+                owners[0]["State"],
+            ]
             for key, owners in sorted(by_slot.items())
             if owners[0]["Owner"] not in ("process", "shmem file")
         ][:50],
@@ -186,11 +192,15 @@ def main() -> None:
                 "truth": "probe",
                 "probe_objects": objects,
                 "probe_totals": dict(totals),
-                "probe_slots_attributed": sum(1 for row in rows if row["Owner"] == "shmem file"),
+                "probe_slots_attributed": sum(
+                    1 for row in rows if row["Owner"] == "shmem file"
+                ),
             }
         )
         print("totals", dict(totals))
-    print(f"{len(by_slot)} used slots in {seconds} s: {dict(kinds)}; {shared} with several owners")
+    print(
+        f"{len(by_slot)} used slots in {seconds} s: {dict(kinds)}; {shared} with several owners"
+    )
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(result, handle, indent=1)

@@ -15,11 +15,12 @@ testpaths = ["tests"]
 markers = ["image: needs a real memory sample (skipped when none is configured)"]
 
 [tool.ruff]
-line-length = 100
+# Upstream volatility3's settings (line length 88, its lint set F, E, W, G, PIE, UP) plus I, B, T20.
+line-length = 88
 target-version = "py38"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "T20"]
+select = ["E", "F", "W", "G", "PIE", "I", "B", "UP", "T20"]
 # E501: the formatter owns line length (the licence header line matches volatility3's own).
 ignore = ["E501", "UP006", "UP007", "UP035", "UP045"]
 
