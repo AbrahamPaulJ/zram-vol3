@@ -10,6 +10,7 @@ Each kernel era (5.15, 6.1, 6.8, 6.12, 6.14, 6.18, 7.x, and 46-bit builds) chang
 obj encoding. Field offsets of shared structs follow the real Ubuntu 6.8.0-147 ISF.
 """
 
+import base64
 import dataclasses
 import json
 import os
@@ -158,8 +159,18 @@ def _field(offset, type_, anonymous=False):
 UL = _base("long unsigned int")
 
 
-def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: int = 4) -> dict:
-    """ISF for one era. ``symbols`` maps name to (address, type)."""
+def build_isf(
+    era: Era,
+    symbols: Dict[str, Tuple[int, dict]],
+    comp_algs_count: int = 4,
+    extra_types: Optional[Dict[str, dict]] = None,
+    constant_data: Optional[Dict[str, bytes]] = None,
+) -> dict:
+    """ISF for one era. ``symbols`` maps name to (address, type).
+
+    ``extra_types`` are added to (or replace) the era's user types; ``constant_data`` gives a
+    symbol's ``constant_data`` (as dwarf2json stores ``linux_banner``).
+    """
     base_types = {
         "long unsigned int": {"kind": "int", "size": 8, "signed": False, "endian": "little"},
         "long long unsigned int": {"kind": "int", "size": 8, "signed": False, "endian": "little"},
@@ -241,6 +252,7 @@ def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: i
                 "max": _field(76, _base("unsigned int")),
                 "pages": _field(120, _base("unsigned int")),
                 "inuse_pages": _field(124, _base("unsigned int")),
+                "cluster_info": _field(96, _ptr(_struct("swap_cluster_info"))),
                 "bdev": _field(168, _ptr(_struct("block_device"))),
                 "swap_file": _field(176, _ptr(_struct("file"))),
             },
@@ -326,6 +338,7 @@ def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: i
         entry_size = 16
     user_types["zram_table_entry"] = {"kind": "struct", "size": entry_size, "fields": entry}
 
+    user_types.update(extra_types or {})
     constants = {name: era.flag_shift + i for i, name in enumerate(era.flags)}
     constants["__NR_ZRAM_PAGEFLAGS"] = era.flag_shift + len(era.flags)
     enums = {"zram_pageflags": {"size": 4, "base": "unsigned int", "constants": constants}}
@@ -338,9 +351,17 @@ def build_isf(era: Era, symbols: Dict[str, Tuple[int, dict]], comp_algs_count: i
         "user_types": user_types,
         "enums": enums,
         "symbols": {
-            name: {"address": address, "type": type_} for name, (address, type_) in symbols.items()
+            name: _symbol(address, type_, (constant_data or {}).get(name))
+            for name, (address, type_) in symbols.items()
         },
     }
+
+
+def _symbol(address: int, type_: dict, constant: Optional[bytes]) -> dict:
+    result = {"address": address, "type": type_}
+    if constant is not None:
+        result["constant_data"] = base64.b64encode(constant).decode()
+    return result
 
 
 class Machine:
@@ -361,6 +382,8 @@ class Machine:
         for i in range(vmemmap_pages):
             self.map(self.pml4, VMEMMAP + i * PAGE, self.alloc_pfn(), PTE_FLAGS)
         self.symbols: Dict[str, Tuple[int, dict]] = {}
+        self.extra_types: Dict[str, dict] = {}
+        self.constant_data: Dict[str, bytes] = {}
 
     # Physical memory and paging
 
@@ -480,7 +503,12 @@ class Machine:
         context.add_layer(
             intel.LinuxIntel32e(context, "kernel", "kernel", metadata={"os": "Linux"})
         )
-        isf = build_isf(self.era, self.symbols)
+        isf = build_isf(
+            self.era,
+            self.symbols,
+            extra_types=self.extra_types,
+            constant_data=self.constant_data,
+        )
         handle, path = tempfile.mkstemp(suffix=".json")
         with os.fdopen(handle, "w") as out:
             json.dump(isf, out)
@@ -638,10 +666,14 @@ def class_for(length: int) -> int:
     return max(0, (length + kernel.ZS_HANDLE_SIZE - 32 + 15) // 16)
 
 
-def add_swap_areas(m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True) -> Dict[str, int]:
+def add_swap_areas(
+    m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True, swap_info_count: int = 23
+) -> Dict[str, int]:
     """swap_info[0] = the zram device (if any), swap_info[1] = a disk partition "vda2".
 
     Also defines the ``swap_info``, ``nr_swapfiles`` and ``vmemmap_base`` symbols.
+    ``swap_info_count`` 0 gives ``swap_info`` the unsized type dwarf2json emits for Ubuntu 7.0
+    and Debian 6.1 (``extern struct swap_info_struct *swap_info[]``).
     """
     table = m.kalloc(8 * 23)
     count = m.kalloc(4)
@@ -674,7 +706,7 @@ def add_swap_areas(m: Machine, z: Optional[ZramBuilder], disk_swap: bool = True)
         used += 1
     m.write_u32(count, used)
     swap_type = _ptr(_struct("swap_info_struct"))
-    m.symbols["swap_info"] = (table, _array(23, swap_type))
+    m.symbols["swap_info"] = (table, _array(swap_info_count, swap_type))
     m.symbols["nr_swapfiles"] = (count, _base("unsigned int"))
     m.symbols["vmemmap_base"] = (vmemmap, UL)
     return areas
@@ -715,3 +747,65 @@ def add_swap_cache(
             m.write_u64(value + 40, (swap_type << 58) | heads.get(value, offset))
     m.write_u64(space + 8 + 8, top + 2)
     m.symbols["swapper_spaces"] = (spaces_table, _array(0, _ptr(_struct("address_space"))))
+
+
+def add_swap_table(
+    m: Machine,
+    info: int,
+    swap_type: int,
+    max_pages: int,
+    pages: Dict[int, int],
+    shadows=(),
+    folios=None,
+    cluster_slots: int = 512,
+    isf_cluster_slots: Optional[int] = 512,
+    folio_swap_type: Optional[int] = None,
+) -> None:
+    """The 6.18+ swap table: ``info->cluster_info[offset / C].table[offset % C]``.
+
+    ``pages`` {swap offset: pfn} become folio pointers, ``shadows`` value entries; ``folios``
+    {first offset: (head pfn, pages)} are large folios stored at every offset they cover. Each
+    cluster that holds nothing keeps a NULL table. ``isf_cluster_slots`` None leaves
+    ``struct swap_table`` out of the ISF (SWAPFILE_CLUSTER then unknown). ``folio_swap_type``
+    writes a different type into ``folio->swap`` (a stale or foreign entry).
+    """
+    clusters = (max_pages + cluster_slots - 1) // cluster_slots
+    cluster_info = m.kalloc(32 * clusters) if 32 * clusters <= PAGE else None
+    if cluster_info is None:
+        raise ValueError("too many clusters for the synthetic allocator")
+    m.write_u64(info + 96, cluster_info)
+    entries = {offset: m.page_struct(pfn) for offset, pfn in pages.items()}
+    entries.update({offset: (offset << 1) | 1 for offset in shadows})
+    heads = {}
+    for first, (head_pfn, count) in (folios or {}).items():
+        for i in range(count):
+            entries[first + i] = m.page_struct(head_pfn)
+        heads[m.page_struct(head_pfn)] = first
+    tables = {}
+    for offset, value in entries.items():
+        cluster = offset // cluster_slots
+        if cluster not in tables:
+            table_pfn = m.alloc_pfn()
+            table = m.kva(table_pfn)
+            if cluster_slots * 8 > PAGE:
+                raise ValueError("a swap table is at most one page")
+            m.write_u64(cluster_info + 32 * cluster + 8, table)
+            tables[cluster] = table
+        m.write_u64(tables[cluster] + 8 * (offset % cluster_slots), value)
+        if value & 1 == 0:
+            entry_type = swap_type if folio_swap_type is None else folio_swap_type
+            m.write_u64(value + 40, (entry_type << 58) | heads.get(value, offset))
+    m.extra_types["swap_cluster_info"] = {
+        "kind": "struct",
+        "size": 32,
+        "fields": {
+            "count": _field(4, _base("short int")),
+            "table": _field(8, _ptr(_base("long unsigned int"))),
+        },
+    }
+    if isf_cluster_slots is not None:
+        m.extra_types["swap_table"] = {
+            "kind": "struct",
+            "size": 8 * isf_cluster_slots,
+            "fields": {"entries": _field(0, _array(isf_cluster_slots, UL))},
+        }

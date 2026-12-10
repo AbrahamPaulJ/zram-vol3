@@ -18,6 +18,8 @@ from volatility3.framework.objects import utility
 vollog = logging.getLogger(__name__)
 
 _NAME_MAX = 256
+# MAX_SWAPFILES is 1 << MAX_SWAPFILES_SHIFT (5) minus the special swap types, so always below 32.
+MAX_SWAPFILES = 32
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,17 +48,40 @@ def _file_name(file_object) -> Optional[str]:
         return None
 
 
+def _counter(value) -> int:
+    """An integer member that may be an ``atomic_long_t`` (``inuse_pages`` is ``atomic64_t`` on 7.0)."""
+    if hasattr(value, "has_member") and value.has_member("counter"):
+        return int(value.counter)
+    return int(value)
+
+
+def swap_info_pointer(module: interfaces.context.ModuleInterface, swap_type: int):
+    """``swap_info[swap_type]`` as a ``struct swap_info_struct *``.
+
+    The array is indexed by hand: dwarf2json takes the symbol's type from the first declaration
+    it meets, and on Ubuntu 7.0 and Debian 6.1 that is ``extern struct swap_info_struct
+    *swap_info[]`` (count 0), so the ISF array length cannot bound the loop. ``nr_swapfiles``
+    (capped at :data:`MAX_SWAPFILES`) does.
+    """
+    address = module.get_absolute_symbol_address("swap_info") + swap_type * 8
+    return module.object(
+        object_type="pointer",
+        offset=address,
+        subtype=module.get_type("swap_info_struct"),
+        absolute=True,
+    )
+
+
 def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]:
     """Yields every used entry of ``swap_info[]`` below ``nr_swapfiles``."""
     if not (module.has_symbol("swap_info") and module.has_symbol("nr_swapfiles")):
         vollog.info("Kernel symbols have no swap_info / nr_swapfiles: swap areas not listed")
         return
-    count = int(module.object_from_symbol("nr_swapfiles"))
-    table = module.object_from_symbol("swap_info")
+    count = min(int(module.object_from_symbol("nr_swapfiles")), MAX_SWAPFILES)
     has_zram_types = module.has_type("zram")
     canonical = module.context.layers[module.layer_name].canonicalize
-    for swap_type in range(min(count, table.vol.count)):
-        pointer = table[swap_type]
+    for swap_type in range(count):
+        pointer = swap_info_pointer(module, swap_type)
         if not pointer:
             continue
         try:
@@ -79,7 +104,7 @@ def swap_areas(module: interfaces.context.ModuleInterface) -> Iterator[SwapArea]
                 priority=int(info.prio),
                 pages=int(info.pages),
                 max_pages=int(info.max),
-                inuse_pages=int(info.inuse_pages),
+                inuse_pages=_counter(info.inuse_pages),
                 disk_name=disk_name,
                 file_name=file_name,
                 zram_address=zram_address,
@@ -97,7 +122,7 @@ def zram_devices(
     layer = context.layers[module.layer_name]
     physical = layer.config["memory_layer"]
     order = kernel.encoding_order(
-        kernel.kernel_version(layer.config.get("kernel_banner", None)),
+        kernel.module_version(module, layer.config.get("kernel_banner", None)),
         kernel.five_level_hint(module),
     )
     vmemmap = zram.vmemmap_start(module)

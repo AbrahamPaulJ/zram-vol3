@@ -82,7 +82,9 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
             self._kernel_layer,
             offset=self.config.get("kernel_virtual_offset", 0) or 0,
         )
-        version = kernel.kernel_version(kernel_layer.config.get("kernel_banner", None))
+        version = kernel.module_version(
+            self._module, kernel_layer.config.get("kernel_banner", None)
+        )
         self.device = zram.ZramDevice(
             context,
             self._module,

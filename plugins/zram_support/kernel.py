@@ -105,6 +105,48 @@ def kernel_version(banner) -> Optional[Tuple[int, int]]:
     return int(match.group(1)), int(match.group(2))
 
 
+def isf_banner(module) -> Optional[bytes]:
+    """``linux_banner`` as stored in the ISF itself (dwarf2json keeps it as ``constant_data``)."""
+    try:
+        if not module.has_symbol("linux_banner"):
+            return None
+        return module.get_symbol("linux_banner").constant_data
+    except Exception:
+        return None
+
+
+def structural_version(module) -> Optional[Tuple[int, int]]:
+    """A lower bound on the kernel version from the ISF's types alone (no banner).
+
+    Only used when the ISF carries no banner. Each test is a type that a known release added:
+    ``struct zpdesc`` (6.14) and the 12 zsmalloc fullness groups (``size_class.fullness_list``,
+    6.2; 4 groups before).
+    """
+    try:
+        if module.has_type("zpdesc"):
+            return (6, 14)
+        if module.has_type("size_class"):
+            lists = module.get_type("size_class").child_template("fullness_list")
+            return (6, 2) if lists.count > 4 else (6, 1)
+    except Exception:
+        return None
+    return None
+
+
+def module_version(module, banner=None) -> Optional[Tuple[int, int]]:
+    """(major, minor) of the kernel a symbol table describes, driven by the ISF.
+
+    Order: the ISF's own ``linux_banner`` constant (it describes exactly the kernel whose types
+    are used), then ``banner`` (the image's banner from the layer config), then
+    :func:`structural_version`.
+    """
+    for source in (isf_banner(module), banner):
+        version = kernel_version(source)
+        if version is not None:
+            return version
+    return structural_version(module)
+
+
 def encoding_order(
     version: Optional[Tuple[int, int]], five_level: Optional[bool] = None
 ) -> List[ObjEncoding]:
