@@ -7,7 +7,7 @@ Per page it keeps the fastest of repeated decodes (the PC is shared with VMs and
 reports pages / sum of those times. Uses the page-sized streams in tests/vectors/codec_vectors.json.xz (48 pages of mixed kinds:
 text, heap-like, sparse, zero runs, patterns, random). Prints one line per decoder.
 
-Usage: python tools/bench_codecs.py [--seconds 2]
+Usage: python tools/bench_codecs.py [--seconds 2] [--json results/bench_codecs.json]
 """
 
 import argparse
@@ -15,6 +15,7 @@ import base64
 import json
 import lzma
 import os
+import platform
 import sys
 import time
 
@@ -28,6 +29,7 @@ from volatility3.plugins.zram_support.codecs import lz4block, lzo  # noqa: E402
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seconds", type=float, default=2.0)
+    parser.add_argument("--json", default=None, help="also write the rates to this file")
     args = parser.parse_args()
     with lzma.open(
         os.path.join(HERE, "..", "tests", "vectors", "codec_vectors.json.xz"), "rt"
@@ -74,9 +76,17 @@ def main() -> None:
     print(
         f"python {sys.version.split()[0]}, {len(streams('kernel-lzo-rle'))} page-sized streams per codec"
     )
+    report = {
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "seconds_per_decoder": args.seconds,
+        "pages_per_second": {},
+        "pages": {},
+    }
     for name, func, data in cases:
         if codecs.backend("zstd") is None and name.startswith("zstd"):
             print(f"{name:45s} unavailable")
+            report["pages_per_second"][name] = None
             continue
         # Per page, the best of many decodes (the PC is shared, so the fastest run is the least
         # disturbed); the rate is pages / sum of the per-page best times.
@@ -89,6 +99,11 @@ def main() -> None:
                 best[i] = min(best[i], time.perf_counter() - begin)
         count, elapsed = len(data), sum(best)
         print(f"{name:45s} {count / elapsed:10.0f} pages/s")
+        report["pages_per_second"][name] = round(count / elapsed)
+        report["pages"][name] = count
+    if args.json:
+        with open(args.json, "w") as handle:
+            json.dump(report, handle, indent=1)
 
 
 if __name__ == "__main__":

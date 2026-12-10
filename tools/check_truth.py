@@ -6,7 +6,7 @@
 The truth file (vm/07_marker.py + vm/07_pagemap.py) holds, per page of the marker process: the
 virtual address, the kind, the SHA-256 taken at fill time, and the pagemap state (present /
 swapped, swap type and offset). This tool reads each page through the process layer that
-Volatility builds for the marker PID (a ``LinuxZramIntel32e`` when the automagic installed it)
+Volatility builds for the marker PID (a ``ZramIntel32e`` or ``LinuxZramIntel32e`` when the automagic installed it)
 and compares:
 
 * swap entry decoded from the PTE == pagemap (type, offset) for swapped pages;
@@ -141,8 +141,8 @@ def main() -> None:
         sys.exit(f"PID {truth['pid']} not found")
     proc_layer = context.layers[tasks[0].add_process_layer()]
     print(f"process layer {proc_layer.name}: {type(proc_layer).__name__}")
-    if not isinstance(proc_layer, zram_layers.LinuxZramIntel32e):
-        sys.exit("process layer is not LinuxZramIntel32e: zram layers were not installed")
+    if not isinstance(proc_layer, zram_layers.ZramSwapMixin):
+        sys.exit("process layer has no zram support: zram layers were not installed")
 
     fixture = []
     encodings = collections.Counter()
@@ -161,6 +161,18 @@ def main() -> None:
         state = page["state"]
         key = f"{kind}/{state}"
         results[key]["total"] += 1
+        # The timed read comes first, so nothing below has warmed a cache for this page.
+        t0 = time.perf_counter()
+        try:
+            data = proc_layer.read(vaddr, 4096)
+        except Exception as excp:
+            results[key]["read error"] += 1
+            failures.append((page["i"], kind, f"{type(excp).__name__}: {excp}"))
+            continue
+        finally:
+            if state == "swapped":
+                swapped_seconds += time.perf_counter() - t0
+                swapped_reads += 1
         if state == "swapped":
             entry = proc_layer.swap_entry(vaddr)
             expected = (page["swap_type"], page["swap_offset"])
@@ -182,17 +194,6 @@ def main() -> None:
             if args.fixture and per_kind[kind] < 3:
                 per_kind[kind] += 1
                 fixture.append(evidence(proc_layer, swap_layer.device, vaddr, page, slot))
-        t0 = time.perf_counter()
-        try:
-            data = proc_layer.read(vaddr, 4096)
-        except Exception as excp:
-            results[key]["read error"] += 1
-            failures.append((page["i"], kind, f"{type(excp).__name__}: {excp}"))
-            continue
-        finally:
-            if state == "swapped":
-                swapped_seconds += time.perf_counter() - t0
-                swapped_reads += 1
         if state == "swapped":
             by_device[device_key]["total"] += 1
         if hashlib.sha256(data).hexdigest() == page["sha256"]:
@@ -234,6 +235,19 @@ def main() -> None:
         with open(args.json, "w") as handle:
             json.dump(
                 {
+                    "image": os.path.basename(args.image),
+                    "pid": truth["pid"],
+                    "pages_total": total,
+                    "pages_verified": verified,
+                    "swapped_total": sum(c["total"] for c in by_device.values()),
+                    "swapped_verified": sum(c["verified"] for c in by_device.values()),
+                    "zsmalloc_objects": sum(encodings.values()),
+                    "spanning_objects": sum(spanning.values()),
+                    "swap_cache_hits": sum(in_swap_cache.values()),
+                    "setup_seconds": round(setup_seconds, 1),
+                    "swapped_read_seconds": round(swapped_seconds, 1),
+                    "kernel_layer_class": type(kernel_layer).__name__,
+                    "process_layer_class": type(proc_layer).__name__,
                     "results": {k: dict(v) for k, v in results.items()},
                     "slot_states": {f"{k[0]}/{k[1]}": v for k, v in slot_states.items()},
                     "encodings": dict(encodings),
@@ -241,7 +255,7 @@ def main() -> None:
                     "in_swap_cache": dict(in_swap_cache),
                     "by_device": {k: dict(v) for k, v in by_device.items()},
                     "failures": failures,
-                    "swapped_pages_per_second": swapped_reads / swapped_seconds
+                    "swapped_pages_per_second": round(swapped_reads / swapped_seconds)
                     if swapped_seconds
                     else None,
                 },
