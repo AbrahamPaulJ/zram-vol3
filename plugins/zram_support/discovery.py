@@ -64,7 +64,8 @@ def swap_info_pointer(module: interfaces.context.ModuleInterface, swap_type: int
     *swap_info[]`` (count 0), so the ISF array length cannot bound the loop. ``nr_swapfiles``
     (capped at :data:`MAX_SWAPFILES_BOUND`) does.
     """
-    address = module.get_absolute_symbol_address("swap_info") + swap_type * 8
+    pointer_size = module.get_type("pointer").size
+    address = module.get_absolute_symbol_address("swap_info") + swap_type * pointer_size
     return module.object(
         object_type="pointer",
         offset=address,

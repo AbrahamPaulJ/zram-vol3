@@ -6,12 +6,13 @@ shmem (tmpfs, /dev/shm, memfd) files and pages, and YARA over every slot."""
 
 import hashlib
 import logging
-from typing import Iterator, List, Optional, Tuple, Union
+from typing import Any, Iterator, List, Optional, Tuple, Type, Union
 
 from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
 from volatility3.framework.renderers import format_hints
+from volatility3.framework.symbols import linux
 from volatility3.plugins.linux import mountinfo, pslist
 from volatility3.plugins.zram_support import kernel, layers, owners, shmem, swap_pte
 from volatility3.plugins.zram_support import zram as zram_support
@@ -60,7 +61,9 @@ def _write(plugin: interfaces.plugins.PluginInterface, name: str, data: bytes) -
     return handle.preferred_filename
 
 
-def _absent(value, absent=renderers.NotAvailableValue):
+def _absent(
+    value: Optional[Any], absent: Type[interfaces.renderers.BaseAbsentValue] = renderers.NotAvailableValue
+) -> Any:
     return absent() if value is None else value
 
 
@@ -196,7 +199,15 @@ class Pages(interfaces.plugins.PluginInterface):
                 row = self._row(proc_layer, swap_type, swap_offset, nr_swapfiles, pid, address)
                 yield (0, (pid, comm, format_hints.Hex(address), swap_type, swap_offset) + row)
 
-    def _row(self, proc_layer, swap_type, swap_offset, nr_swapfiles, pid, address):
+    def _row(
+        self,
+        proc_layer: layers.ZramSwapMixin,
+        swap_type: int,
+        swap_offset: int,
+        nr_swapfiles: Optional[int],
+        pid: int,
+        address: int,
+    ) -> Tuple:
         absent = renderers.NotApplicableValue
         swap_name = proc_layer.swap_layer_for(swap_type)
         if swap_name is None:
@@ -250,7 +261,9 @@ class Pages(interfaces.plugins.PluginInterface):
         file_output = self._dump(page.data, pid, address, swap_type, swap_offset)
         return (slot.state, algorithm, size, handle, pfn, index, encoding, digest, file_output)
 
-    def _dump(self, data: bytes, pid: int, address: int, swap_type: int, swap_offset: int):
+    def _dump(
+        self, data: bytes, pid: int, address: int, swap_type: int, swap_offset: int
+    ) -> Union[str, interfaces.renderers.BaseAbsentValue]:
         if not self.config.get("dump", False):
             return renderers.NotApplicableValue()
         return _write(self, f"pid.{pid}.{address:#x}.zram{swap_type}.{swap_offset}.page", data)
@@ -528,6 +541,10 @@ class Slots(interfaces.plugins.PluginInterface):
 def _shmem_requirements() -> List[interfaces.configuration.RequirementInterface]:
     return _kernel_requirements() + [
         _mountinfo_requirement(),
+        # shmem.holders reads fd tables with LinuxUtilities.files_descriptors_for_process.
+        requirements.VersionRequirement(
+            name="linuxutils", component=linux.LinuxUtilities, version=(2, 0, 0)
+        ),
         requirements.ListRequirement(
             name="pid",
             description="Only files that these PIDs hold open or mapped",

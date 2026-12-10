@@ -186,7 +186,15 @@ def walk(
     yield from _walk_node(head - 2, 0, read_node, chunk_size, on_error, 0, None)
 
 
-def _walk_node(node, base, read_node, chunk_size, on_error, depth, parent_shift):
+def _walk_node(
+    node: int,
+    base: int,
+    read_node: Callable[[int], Tuple[int, Tuple[int, ...]]],
+    chunk_size: int,
+    on_error: Optional[Callable[[int, Exception], None]],
+    depth: int,
+    parent_shift: Optional[int],
+) -> Iterator[Entry]:
     if depth > MAX_DEPTH:
         return
     try:

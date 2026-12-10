@@ -3,7 +3,7 @@
 #
 """Who owns a swap slot: a process page, a shmem file page, and the memory cgroup charged for it.
 
-Built once per run over the whole image (``docs/strategy/u1-u3-verify.md`` section 5):
+Built once per run over the whole image (paper section 4.10):
 
 (a) process owners: every task with an ``mm`` (an ``mm`` shared by several tasks is walked once),
     every VMA, every page whose PTE is a swap entry: slot -> (PID, comm, virtual address);
@@ -28,6 +28,7 @@ import logging
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from volatility3.framework import exceptions, interfaces
+from volatility3.framework.objects import utility
 
 from . import kernel, shmem, swap_pte, xarray, zram
 
@@ -43,6 +44,12 @@ OWNER_NONE = "unattributed"
 
 # memcg id tables by kernel, tried in this order (the ISF has one of them).
 MEMCG_ID_TABLES = ("mem_cgroup_private_ids", "mem_cgroup_ids", "mem_cgroup_idr")
+# A memcg id is an unsigned short (mm/swap_cgroup.c). From 6.14 two of them share one
+# ``atomic_t ids`` (``struct swap_cgroup``), so the type's size is not the id's size.
+MEMCG_ID_SIZE = 2
+# Guards against a looping kernfs parent chain or an unterminated name.
+_MAX_CGROUP_DEPTH = 64
+_NAME_MAX = 256
 
 
 @dataclasses.dataclass(frozen=True)
@@ -73,46 +80,61 @@ class SwapCgroups:
         self._memcgs: Optional[Dict[int, int]] = None
         self._paths: Dict[int, Optional[str]] = {}
         self._pages: Dict[Tuple[int, int], Optional[int]] = {}
+        # swap type -> (map address, length or None) from swap_cgroup_ctrl[type]
+        self._ctrls: Dict[int, Optional[Tuple[int, Optional[int]]]] = {}
         if not self.available:
             return
         ctrl = module.get_type("swap_cgroup_ctrl")
-        self._ctrl_size = ctrl.size
-        self._map_offset = ctrl.relative_child_offset("map")
-        self._length_offset = (
-            ctrl.relative_child_offset("length") if ctrl.has_member("length") else None
-        )
-        self.layout = "pages" if self._length_offset is not None else "array"
-        self._id_size = module.get_type("swap_cgroup").size if module.has_type("swap_cgroup") else 2
-        if self.layout == "array":
-            self._id_size = 2  # two u16 ids packed in one atomic_t
-        self._ids_per_page = kernel.PAGE_SIZE // self._id_size
-        self._base = module.get_absolute_symbol_address("swap_cgroup_ctrl")
+        # Up to 6.13 ``map`` is an array of page pointers with a ``length``; from 6.14 it is one
+        # flat array and ``length`` is gone.
+        self.layout = "pages" if ctrl.has_member("length") else "array"
+        self._ids_per_page = kernel.PAGE_SIZE // MEMCG_ID_SIZE
+        self._pointer_size = module.get_type("pointer").size
         self._physical = self.layer.config["memory_layer"]
         self._vmemmap = zram.vmemmap_start(module)
         self._page_size = module.get_type("page").size
 
+    def _ctrl(self, swap_type: int) -> Optional[Tuple[int, Optional[int]]]:
+        """(``map``, ``length``) of ``swap_cgroup_ctrl[swap_type]``, through the object model."""
+        if swap_type not in self._ctrls:
+            found = None
+            try:
+                ctrl = self.module.object_from_symbol("swap_cgroup_ctrl")[swap_type]
+                table = int(ctrl.map) & self._mask
+                if table:
+                    length = int(ctrl.length) if self.layout == "pages" else None
+                    found = (table, length)
+            except (exceptions.InvalidAddressException, IndexError):
+                found = None
+            self._ctrls[swap_type] = found
+        return self._ctrls[swap_type]
+
     def _ptr(self, address: int) -> int:
-        return int.from_bytes(self.layer.read(address & self._mask, 8), "little")
+        return int.from_bytes(self.layer.read(address & self._mask, self._pointer_size), "little")
 
     def memcg_id(self, swap_type: int, offset: int) -> Optional[int]:
-        """The memcg id recorded for (type, offset); None when there is no record or no map."""
+        """The memcg id recorded for (type, offset); None when there is no record or no map.
+
+        Called once per slot, so the id itself is a raw read at an offset computed from the
+        ``map`` the object model gave (as for zram table entries).
+        """
         if not self.available:
             return None
+        ctrl = self._ctrl(swap_type)
+        if ctrl is None:
+            return None
+        table, length = ctrl
         try:
-            ctrl = self._base + swap_type * self._ctrl_size
-            table = self._ptr(ctrl + self._map_offset)
-            if not table:
-                return None
             if self.layout == "array":
-                raw = self.layer.read((table + offset * 2) & self._mask, 2)
+                raw = self.layer.read((table + offset * MEMCG_ID_SIZE) & self._mask, MEMCG_ID_SIZE)
             else:
                 page_index = offset // self._ids_per_page
                 key = (swap_type, page_index)
                 if key not in self._pages:
-                    length = self._ptr(ctrl + self._length_offset)
                     pfn = None
-                    if page_index < length:
-                        page = self._canonical(self._ptr(table + page_index * 8) & self._mask)
+                    if length is not None and page_index < length:
+                        pointer = self._ptr(table + page_index * self._pointer_size)
+                        page = self._canonical(pointer & self._mask)
                         delta = page - self._vmemmap
                         if delta >= 0 and delta % self._page_size == 0:
                             pfn = delta // self._page_size
@@ -122,8 +144,8 @@ class SwapCgroups:
                     return None
                 raw = self.module.context.layers.read(
                     self._physical,
-                    (pfn << kernel.PAGE_SHIFT) + (offset % self._ids_per_page) * self._id_size,
-                    2,
+                    (pfn << kernel.PAGE_SHIFT) + (offset % self._ids_per_page) * MEMCG_ID_SIZE,
+                    MEMCG_ID_SIZE,
                 )
         except exceptions.InvalidAddressException:
             return None
@@ -177,26 +199,19 @@ class SwapCgroups:
                 return None
             node = memcg.css.cgroup.dereference().kn
             parts = []
-            for _ in range(64):
+            for _ in range(_MAX_CGROUP_DEPTH):
                 if not node:
                     break
                 kn = node.dereference()
-                parts.append(_string(self.layer, int(kn.name), self._mask))
+                parts.append(utility.pointer_to_string(kn.name, _NAME_MAX) if kn.name else "")
                 node = kn.member("__parent") if kn.has_member("__parent") else kn.parent
             names = [p for p in reversed(parts) if p]
             return "/" + "/".join(names)
-        except (exceptions.InvalidAddressException, AttributeError):
+        except (exceptions.InvalidAddressException, AttributeError, ValueError):
             return None
 
     def cgroup(self, swap_type: int, offset: int) -> Optional[str]:
         return self.path(self.memcg_id(swap_type, offset))
-
-
-def _string(layer, address: int, mask: int) -> str:
-    if not address:
-        return ""
-    data = layer.read(address & mask, 256, pad=True)
-    return data.split(b"\0", 1)[0].decode("utf-8", errors="replace")
 
 
 class SlotOwnerIndex:

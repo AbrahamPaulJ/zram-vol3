@@ -11,7 +11,7 @@ Three runs, all with the zram plugins on the path:
    pages read through the zram layer);
 3. ``linux.zram.Pages``: every swapped page of every process (PID, virtual address).
 
-Pass bar (``docs/strategy/u1-u3-verify.md`` section 5): every VmaYaraScan hit that lies in a
+Pass bar (paper section 6.9): every VmaYaraScan hit that lies in a
 swapped page equals a YaraScan hit attributed to the same PID and virtual address, and every
 YaraScan hit with a process owner is such a VmaYaraScan hit; YaraScan's other hits (shmem files,
 swap cache only, unattributed) are listed. A match that crosses a page boundary is found per

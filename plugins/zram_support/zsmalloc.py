@@ -17,8 +17,10 @@ Path from a zram handle to bytes, as in ``zs_obj_read_begin`` / ``zs_map_object`
    word of ``struct page``). Huge zspages hold one object at offset 0 with no header; the tag
    lives in ``page->index`` / ``zpdesc->handle`` instead.
 
-Struct layouts come from the ISF through the object model; only the macros in :mod:`kernel` are
-hard-coded.
+Struct layouts and member offsets come from the ISF; on the hot path the values are read as raw
+words at those offsets (see :meth:`ZsPool.page_words`). The zsmalloc macros that DWARF does not
+carry (``ZSPAGE_MAGIC``, ``OBJ_ALLOCATED_TAG``, ``ZS_HANDLE_SIZE``, the ``obj`` encodings) are in
+:mod:`kernel`; the paper's section 2.6 lists every hard-coded macro of the package.
 """
 
 import dataclasses
@@ -53,7 +55,9 @@ class ZsObject:
     next_pfn: Optional[int]
 
 
-def _first_member(structure, names: Sequence[str]) -> Optional[str]:
+def _first_member(
+    structure: interfaces.objects.ObjectInterface, names: Sequence[str]
+) -> Optional[str]:
     for name in names:
         if structure.has_member(name):
             return name

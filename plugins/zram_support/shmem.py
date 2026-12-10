@@ -8,7 +8,7 @@ Shmem pages are swapped through the page cache, not through page tables: ``shmem
 (``shmem_writeout`` on 7.0) replaces the folio in ``inode->i_mapping->i_pages`` with a swap value
 entry and the PTEs that mapped it are cleared, not turned into swap PTEs (measured on 7.0: pagemap
 reads "none" for every page of a fully swapped, mapped memfd). So only the inode's XArray leads to
-these pages. Per kernel (``docs/strategy/u1-u3-verify.md`` section 4):
+these pages. Per kernel (paper section 4.9):
 
 * the value entry is ``xa_mk_value(swp_entry.val)``: type in the top 5 of 63 bits, offset below;
 * 6.1 and 6.8 split a large shmem folio before swap-out (order-0 entries only); 7.0 with
@@ -28,10 +28,11 @@ check the swap cache first, as the kernel does.
 import dataclasses
 import logging
 import stat
-from typing import Dict, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from volatility3.framework import exceptions, interfaces
-from volatility3.framework.objects import templates
+from volatility3.framework.objects import templates, utility
+from volatility3.framework.symbols import linux
 
 from . import kernel, xarray, zram
 
@@ -51,8 +52,13 @@ KIND_SHARED_ANON = "shared anonymous"
 KIND_INTERNAL = "internal shmem"
 
 _NAME_MAX = 256
+# Guards against smeared or looping structures, far above anything a real system holds: dentry
+# chains deeper than 64 directories, and lists (superblocks, inodes of one superblock, the shmem
+# swaplist) longer than 2**20 entries.
 _MAX_DEPTH = 64
 _MAX_LIST = 1 << 20
+# include/linux/kdev_t.h: MINORBITS 20, MINORMASK (1 << MINORBITS) - 1.
+MINORBITS = 20
 
 
 def resolve(context: interfaces.context.ContextInterface, template):
@@ -86,8 +92,8 @@ def member_offset(
 
 
 def kernel_dev(dev: int) -> str:
-    """``MAJOR:MINOR`` of a kernel ``dev_t`` (``MINORBITS`` = 20)."""
-    return f"{dev >> 20}:{dev & 0xFFFFF}"
+    """``MAJOR:MINOR`` of a kernel ``dev_t`` (``MAJOR``/``MINOR`` in include/linux/kdev_t.h)."""
+    return f"{dev >> MINORBITS}:{dev & ((1 << MINORBITS) - 1)}"
 
 
 @dataclasses.dataclass
@@ -172,15 +178,14 @@ class ShmemReader:
             )
         else:
             self._d_alias = member_offset(context, dentry_type, "d_alias")
-        self._d_name = member_offset(context, dentry_type, "d_name")
-        self._d_hash_pprev = dentry_type.relative_child_offset("d_hash") + 8
         sii = module.get_type("shmem_inode_info")
         self._vfs_inode = sii.relative_child_offset("vfs_inode")
         self._swaplist = member_offset(context, sii, "swaplist")
-        self._swapped = sii.relative_child_offset("swapped") if sii.has_member("swapped") else None
+        self._has_swapped = sii.has_member("swapped")
         self._swaplist_inodes: Optional[Set[int]] = None
 
-    # Raw helpers
+    # Raw helpers: list walking stays on raw words because ``swaplist`` sits inside anonymous
+    # unions (its offset comes from :func:`member_offset`), and one walker serves every list.
 
     def _ptr(self, address: int) -> int:
         return int.from_bytes(self.layer.read(address & self._mask, 8), "little")
@@ -197,12 +202,6 @@ class ShmemReader:
             yield self._canonical(node & self._mask)
             node = self._ptr(node)
 
-    def _string(self, address: int) -> Optional[str]:
-        if not address:
-            return None
-        data = self.layer.read(address & self._mask, _NAME_MAX, pad=True)
-        return data.split(b"\0", 1)[0].decode("utf-8", errors="replace")
-
     # Enumeration
 
     def superblocks(self) -> List[int]:
@@ -212,12 +211,12 @@ class ShmemReader:
             vollog.info("ISF has no super_blocks / shmem_fs_type: shmem files not listed")
             return []
         fs_type = self._canonical(module.get_absolute_symbol_address("shmem_fs_type"))
-        s_type = module.get_type("super_block").relative_child_offset("s_type")
         found = []
         for node in self._list(module.get_absolute_symbol_address("super_blocks")):
             sb = node - self._s_list
             try:
-                if self._canonical(self._ptr(sb + s_type) & self._mask) == fs_type:
+                superblock = module.object("super_block", offset=sb & self._mask, absolute=True)
+                if self._canonical(int(superblock.s_type) & self._mask) == fs_type:
                     found.append(sb)
             except exceptions.InvalidAddressException:
                 continue
@@ -298,9 +297,14 @@ class ShmemReader:
         except exceptions.InvalidAddressException:
             return None
         swapped = None
-        if self._swapped is not None:
+        if self._has_swapped:
             try:
-                swapped = self._ptr(address - self._vfs_inode + self._swapped)
+                info = self.module.object(
+                    "shmem_inode_info",
+                    offset=(address - self._vfs_inode) & self._mask,
+                    absolute=True,
+                )
+                swapped = int(info.swapped)
             except exceptions.InvalidAddressException:
                 swapped = None
         name, relative, unlinked = self._dentry_path(address)
@@ -345,34 +349,41 @@ class ShmemReader:
 
     def _dentry_path(self, inode: int) -> Tuple[Optional[str], Optional[str], bool]:
         """(name, path inside the superblock, unlinked) from the inode's first dentry alias."""
-        if self._i_dentry is None or self._d_alias is None or self._d_name is None:
+        if self._i_dentry is None or self._d_alias is None:
             return None, None, False
         try:
+            # i_dentry and d_alias sit in anonymous unions: their offsets come from member_offset.
             first = self._ptr(inode + self._i_dentry)
             if not first:
                 return None, None, True
-            dentry = self._canonical((first - self._d_alias) & self._mask)
-            parent_offset = self.module.get_type("dentry").relative_child_offset("d_parent")
-            name_ptr_offset = self._d_name + self.module.get_type("qstr").relative_child_offset(
-                "name"
-            )
-            name = self._string(self._ptr(dentry + name_ptr_offset))
-            unlinked = False
+            current = self._dentry((first - self._d_alias) & self._mask)
+            name = self._dentry_name(current)
+            # d_unhashed(): an unlinked dentry is off the hash list (d_hash.pprev NULL).
+            unlinked = not int(current.d_hash.pprev)
             parts = []
-            current = dentry
-            for depth in range(_MAX_DEPTH):
-                parent = self._canonical(self._ptr(current + parent_offset) & self._mask)
-                if parent == current:
+            for _ in range(_MAX_DEPTH):
+                parent = int(current.d_parent) & self._mask
+                if parent == current.vol.offset & self._mask:
                     break
-                if depth == 0 and not self._ptr(dentry + self._d_hash_pprev):
-                    unlinked = True
-                parts.append(self._string(self._ptr(current + name_ptr_offset)) or "?")
-                current = parent
+                parts.append(self._dentry_name(current) or "?")
+                current = self._dentry(parent)
             if not parts:
                 return name, None, False
             return name, "/" + "/".join(reversed(parts)), unlinked
         except exceptions.InvalidAddressException:
             return None, None, False
+
+    def _dentry(self, address: int) -> interfaces.objects.ObjectInterface:
+        return self.module.object("dentry", offset=address, absolute=True)
+
+    def _dentry_name(self, dentry: interfaces.objects.ObjectInterface) -> Optional[str]:
+        name = dentry.d_name.name
+        if not name:
+            return None
+        try:
+            return utility.pointer_to_string(name, _NAME_MAX)
+        except ValueError:  # no terminator within _NAME_MAX
+            return None
 
     # Pages
 
@@ -466,16 +477,20 @@ class ShmemReader:
 
 
 def holders(
-    context: interfaces.context.ContextInterface, module_name: str, tasks
+    context: interfaces.context.ContextInterface,
+    module_name: str,
+    tasks: Iterable[interfaces.objects.ObjectInterface],
 ) -> Dict[int, Set[int]]:
-    """Inode address -> PIDs that hold the inode open (fd table) or mapped (VMA ``vm_file``)."""
+    """Inode address -> PIDs that hold the inode open (fd table) or mapped (VMA ``vm_file``).
+
+    Open files come from ``LinuxUtilities.files_descriptors_for_process`` (callers require
+    ``LinuxUtilities`` 2.x).
+    """
     module = context.modules[module_name]
     layer = context.layers[module.layer_name]
     canonical = getattr(layer, "canonicalize", lambda x: x)
     mask = getattr(layer, "address_mask", (1 << 64) - 1)
     result: Dict[int, Set[int]] = {}
-    file_type = module.symbol_table_name + "!file"
-    from volatility3.framework.objects import utility
 
     def note(filp, pid):
         try:
@@ -490,20 +505,11 @@ def holders(
     for task in tasks:
         pid = int(task.pid)
         try:
-            files = task.files
-            if files:
-                table = files.get_fds() if hasattr(files, "get_fds") else files.fdt.fd.dereference()
-                count = int(
-                    files.get_max_fds() if hasattr(files, "get_max_fds") else files.fdt.max_fds
-                )
-                if 0 < count <= 500000 and table:
-                    pointers = utility.array_of_pointers(
-                        table, count=count, subtype=file_type, context=context
-                    )
-                    for filp in pointers:
-                        if filp and filp.is_readable():
-                            note(filp.dereference(), pid)
-        except (exceptions.InvalidAddressException, AttributeError):
+            for _fd, filp, _path in linux.LinuxUtilities.files_descriptors_for_process(
+                context, module.symbol_table_name, task
+            ):
+                note(filp.dereference(), pid)
+        except exceptions.InvalidAddressException:
             pass
         try:
             if task.mm:
