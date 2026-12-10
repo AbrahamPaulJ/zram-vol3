@@ -99,6 +99,11 @@ def main() -> None:
         "owner_rows": len(rows),
         "slots_by_first_owner_kind": dict(kinds),
         "slots_with_several_owners": shared,
+        "slots_not_owned_by_a_page": [
+            [key[0], key[1], owners[0]["Owner"], owners[0]["Cgroup"], owners[0]["State"]]
+            for key, owners in sorted(by_slot.items())
+            if owners[0]["Owner"] not in ("process", "shmem file")
+        ][:50],
         "cgroups_all_slots": dict(
             collections.Counter(str(owners[0]["Cgroup"]) for owners in by_slot.values())
         ),

@@ -452,6 +452,8 @@ class _OwnerIndexMixin:
         if index is not None and swap_layer is not None:
             if swap_layer.swap_cache_pfn(slot) is not None:
                 return [owners.Owner(owners.OWNER_SWAP_CACHE)]
+        if index is not None and slot == 0:
+            return [owners.Owner(owners.OWNER_HEADER)]
         return [owners.Owner(owners.OWNER_NONE)]
 
 

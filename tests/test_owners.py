@@ -6,9 +6,10 @@
 * Up to 6.13: ``swap_cgroup_ctrl[type].map`` is a ``struct page *[length]``; each page holds 2,048
   ``u16`` ids, read through the page's PFN; memcg ids map through ``mem_cgroup_idr`` (index +
   ``idr_base``); ``kernfs_node.parent``.
-* 6.14 and later (7.0): ``map`` is one array of ``struct swap_cgroup { atomic_t ids; }``, two ids
-  per word with the even slot in the low half; ids map through ``mem_cgroup_private_ids``
-  (index = id); ``kernfs_node.__parent``.
+* 6.14 and later (7.0, Fedora 6.19): ``map`` is one array of ``struct swap_cgroup { atomic_t
+  ids; }``, two ids per word with the even slot in the low half; ids map through an XArray with
+  index = id, ``mem_cgroup_private_ids`` (7.0) or ``mem_cgroup_ids`` (Fedora 6.19);
+  ``kernfs_node.__parent``.
 """
 
 import dataclasses
@@ -83,7 +84,7 @@ def _cgroup_types(layout):
     return types
 
 
-def build_cgroups(layout, idr_base=1):
+def build_cgroups(layout, idr_base=1, id_table=None):
     """Swap type 0: slot 5 -> id 7 (/system.slice/u3probe.service), slot 2051 -> id 9 (/user.slice),
     slot 4 -> id 7, slot 6 -> no record; in the array layout slot 5 shares a word with slot 4."""
     m = synthetic.Machine(synthetic.ERAS["6.8" if layout == "pages" else "7.x"])
@@ -125,7 +126,7 @@ def build_cgroups(layout, idr_base=1):
     else:
         xa = m.kalloc(16)
         m.write_u64(xa + 8, xa_node + 2)
-        m.symbols["mem_cgroup_private_ids"] = (xa, _s("xarray"))
+        m.symbols[id_table or "mem_cgroup_private_ids"] = (xa, _s("xarray"))
 
     ctrl = m.kalloc(24 * 23 if layout == "pages" else 8 * 24)
     ids = {5: 7, 4: 7, 2051: 9}
@@ -249,3 +250,29 @@ def test_process_owner_index():
     assert [o.pid for o in index.owners(1, 9)] == [100]
     assert index.owners(0, 4) == []
     assert index.owners(0, 2)[0].kind == owners.OWNER_PROCESS
+
+
+def test_owner_fallbacks_in_the_plugin():
+    from volatility3.plugins.linux import zram as zram_plugins
+
+    class NoCache:
+        def swap_cache_pfn(self, slot):
+            return 77 if slot == 3 else None
+
+    mixin = zram_plugins._OwnerIndexMixin()
+    index = owners.SlotOwnerIndex()
+    index.add(0, 5, owners.Owner(owners.OWNER_PROCESS, pid=1, address=0x1000))
+    assert mixin._owners_for(index, NoCache(), 0, 5)[0].pid == 1
+    assert mixin._owners_for(index, NoCache(), 0, 3)[0].kind == owners.OWNER_SWAP_CACHE
+    assert mixin._owners_for(index, NoCache(), 0, 0)[0].kind == owners.OWNER_HEADER
+    assert mixin._owners_for(index, NoCache(), 0, 9)[0].kind == owners.OWNER_NONE
+    # --no-owners: no index, nothing is claimed.
+    assert mixin._owners_for(None, NoCache(), 0, 0)[0].kind == owners.OWNER_NONE
+
+
+def test_fedora_mem_cgroup_ids_xarray():
+    """Fedora 6.19 names the memcg id XArray ``mem_cgroup_ids`` (flat swap_cgroup map, __parent)."""
+    cgroups = build_cgroups("array", id_table="mem_cgroup_ids")
+    assert set(cgroups.memcgs()) == {1, 7, 9, 12}
+    assert cgroups.cgroup(0, 5) == "/system.slice/u3probe.service"
+    assert cgroups.cgroup(0, 4) == "/system.slice/u3probe.service"

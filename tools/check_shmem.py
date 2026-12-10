@@ -13,8 +13,10 @@ mapping, ``truth.json``). This tool runs, through the ``vol`` command line:
    (the last page zero-padded) against the fill-time hash, and checks the file's SHA-256 column;
 2. ``linux.zram.ShmemPages`` (``-r json``): per page, resident vs swapped equals the
    guest's ``mincore``, and each swapped page's own SHA-256 equals the fill-time hash;
-3. stock ``linux.pagecache.Files`` and ``linux.pagecache.InodePages --find PATH --dump`` without
-   the zram plugins (the "before"): how many probe pages stock Volatility recovers.
+3. stock ``linux.pagecache.Files`` and ``linux.pagecache.InodePages --dump`` without the zram
+   plugins (the "before"), once with ``--find PATH`` (files a mount table shows) and once with
+   ``--inode`` set to the address ShmemFiles found (so memfds are tried too): how many probe
+   pages stock Volatility recovers, and how many of those were swapped.
 
 Usage::
 
@@ -68,6 +70,27 @@ def page_hashes(data: bytes, npages: int):
         chunk = data[i * PAGE : (i + 1) * PAGE]
         out.append(hashlib.sha256(chunk.ljust(PAGE, b"\0")).hexdigest())
     return out
+
+
+def stock_dump(selector, common, obj):
+    """Stock ``linux.pagecache.InodePages SELECTOR --dump`` (no zram plugins): (rows, first
+    error line, indices of pages whose dumped content equals the fill-time hash)."""
+    stock_out = tempfile.mkdtemp(prefix="check_shmem_stock.")
+    rows, _, _, err = run_vol(
+        ["linux.pagecache.InodePages"] + selector + ["--dump"],
+        *common,
+        plugins=False,
+        outdir=stock_out,
+    )
+    error = next((line for line in err.splitlines() if "ERROR" in line or "corrupt" in line), None)
+    matches = set()
+    for dumped in os.listdir(stock_out):
+        with open(os.path.join(stock_out, dumped), "rb") as handle:
+            data = handle.read()
+        hashes = page_hashes(data, obj["npages"])
+        matches |= {i for i, (g, w) in enumerate(zip(hashes, obj["sha256"])) if g == w}
+    shutil.rmtree(stock_out, ignore_errors=True)
+    return len(rows), error, sorted(matches)
 
 
 def main() -> None:
@@ -183,38 +206,38 @@ def main() -> None:
         stock["files_seconds"] = seconds
         for obj in probe["objects"]:
             path = probe_path(obj)
+            mincore = truth[obj["object"]]["mincore"]
             entry = {"listed_by_Files": path in listed}
             if path in listed:
                 row = listed[path]
                 entry["cached_pages_column"] = row.get("Cached Pages", row.get("CachedPages"))
             if obj.get("path"):
-                stock_out = tempfile.mkdtemp(prefix="check_shmem_stock.")
-                rows_ip, _, code, err = run_vol(
-                    ["linux.pagecache.InodePages", "--find", path, "--dump"],
-                    *common,
-                    plugins=False,
-                    outdir=stock_out,
-                )
-                entry["inodepages_rows"] = len(rows_ip)
-                entry["inodepages_error"] = next(
-                    (line for line in err.splitlines() if "ERROR" in line or "corrupt" in line),
-                    None,
-                )
-                recovered = 0
-                for dumped in os.listdir(stock_out):
-                    with open(os.path.join(stock_out, dumped), "rb") as handle:
-                        data = handle.read()
-                    hashes = page_hashes(data, obj["npages"])
-                    recovered += sum(1 for g, w in zip(hashes, obj["sha256"]) if g == w)
-                entry["pages_hash_match"] = recovered
-                shutil.rmtree(stock_out, ignore_errors=True)
+                found, err, matches = stock_dump(["--find", path], common, obj)
+                entry["find_rows"] = found
+                entry["find_error"] = err
+                entry["pages_hash_match_by_path"] = len(matches)
             else:
-                entry["pages_hash_match"] = 0
-                entry["note"] = "memfd: not findable by path with stock plugins"
+                entry["pages_hash_match_by_path"] = 0
+                entry["note"] = "memfd: on shm_mnt, so linux.pagecache.Files never lists it"
+            ours = by_path.get(path, [])
+            if len(ours) == 1:
+                # Stock InodePages given the inode address that ShmemFiles found.
+                found, err, matches = stock_dump(["--inode", str(ours[0]["Inode"])], common, obj)
+                entry["given_inode_rows"] = found
+                entry["given_inode_error"] = err
+                entry["pages_hash_match_given_inode"] = len(matches)
+                entry["swapped_pages_hash_match_given_inode"] = sum(
+                    1 for i in matches if not mincore[i]
+                )
             stock[obj["object"]] = entry
-        stock["pages_hash_match_total"] = sum(
-            v["pages_hash_match"] for v in stock.values() if isinstance(v, dict)
-        )
+        for key in (
+            "pages_hash_match_by_path",
+            "pages_hash_match_given_inode",
+            "swapped_pages_hash_match_given_inode",
+        ):
+            stock[key + "_total"] = sum(
+                v.get(key, 0) for v in stock.values() if isinstance(v, dict)
+            )
         result["stock_pagecache"] = stock
 
     shutil.rmtree(outdir, ignore_errors=True)
@@ -228,7 +251,12 @@ def main() -> None:
         )
     if "stock_pagecache" in result:
         print(
-            "stock pagecache pages recovered:", result["stock_pagecache"]["pages_hash_match_total"]
+            "stock pagecache pages recovered: by path",
+            result["stock_pagecache"]["pages_hash_match_by_path_total"],
+            "given the inode address",
+            result["stock_pagecache"]["pages_hash_match_given_inode_total"],
+            "of them swapped",
+            result["stock_pagecache"]["swapped_pages_hash_match_given_inode_total"],
         )
     if args.json:
         with open(args.json, "w") as handle:

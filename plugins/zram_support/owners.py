@@ -14,12 +14,13 @@ Built once per run over the whole image (``docs/strategy/u1-u3-verify.md`` secti
     page); from 6.14 (commit "mm/swap_cgroup: remove swap_cgroup_cmpxchg" series, measured on 7.0)
     ``map`` is one ``vzalloc`` array of ``struct swap_cgroup { atomic_t ids; }``, two ``u16`` ids per
     word, the even slot in the low half, so the id of slot ``o`` is the ``u16`` at ``map + 2 * o``.
-    The id leads to the ``mem_cgroup`` through ``mem_cgroup_idr`` (id = index + ``idr_base``) or,
-    on 7.0, ``mem_cgroup_private_ids`` (index = id), then to a path through ``css.cgroup->kn``.
+    The id leads to the ``mem_cgroup`` through ``mem_cgroup_idr`` (an IDR, id = index +
+    ``idr_base``; 6.1, 6.8), or an XArray with index = id: ``mem_cgroup_ids`` (Fedora 6.19) or
+    ``mem_cgroup_private_ids`` (7.0); then to a path through ``css.cgroup->kn``.
     Id 0 means no record.
 
 A slot with neither (a) nor (b) is "unattributed"; when the swap cache holds a folio for it, the
-swap cache is named as the holder (a page being swapped in or out).
+swap cache is named as the holder (a page being swapped in or out), and slot 0 is the swap header.
 """
 
 import dataclasses
@@ -35,7 +36,13 @@ vollog = logging.getLogger(__name__)
 OWNER_PROCESS = "process"
 OWNER_SHMEM = "shmem file"
 OWNER_SWAP_CACHE = "swap cache only"
+# Swap offset 0 holds the swap header (mkswap's signature page); setup_swap_map_and_extents()
+# marks it SWAP_MAP_BAD, so no page is ever swapped to it, but zram stores the header page there.
+OWNER_HEADER = "swap header"
 OWNER_NONE = "unattributed"
+
+# memcg id tables by kernel, tried in this order (the ISF has one of them).
+MEMCG_ID_TABLES = ("mem_cgroup_private_ids", "mem_cgroup_ids", "mem_cgroup_idr")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -130,16 +137,16 @@ class SwapCgroups:
             module = self.module
             walker = xarray.XArrayWalker(module)
             try:
-                if module.has_symbol("mem_cgroup_private_ids"):
-                    address = module.get_absolute_symbol_address("mem_cgroup_private_ids")
-                    base = 0
-                    head = walker.head(address)
-                elif module.has_symbol("mem_cgroup_idr"):
-                    idr = module.object_from_symbol("mem_cgroup_idr")
-                    base = int(idr.idr_base) if idr.has_member("idr_base") else 0
-                    head = walker.head(idr.idr_rt.vol.offset)
-                else:
+                name = next((n for n in MEMCG_ID_TABLES if module.has_symbol(n)), None)
+                if name is None:
                     return self._memcgs
+                table = module.object_from_symbol(name)
+                if table.has_member("idr_rt"):  # struct idr: id = index + idr_base
+                    base = int(table.idr_base) if table.has_member("idr_base") else 0
+                    head = walker.head(table.idr_rt.vol.offset)
+                else:  # struct xarray (XA_FLAGS_ALLOC1): index = id
+                    base = 0
+                    head = walker.head(table.vol.offset)
                 for entry in walker.entries(head):
                     if entry.is_value or xarray.is_internal(entry.value):
                         continue
