@@ -72,7 +72,11 @@ def main() -> None:
     parser.add_argument("symbols")
     parser.add_argument("rules")
     parser.add_argument(
-        "--vol", default=shutil.which("vol") or os.path.expanduser("~/.local/bin/vol")
+        "--vol",
+        # the vol next to this interpreter (an unactivated venv, Windows too), then PATH
+        default=shutil.which("vol", path=os.path.dirname(sys.executable))
+        or shutil.which("vol")
+        or os.path.expanduser("~/.local/bin/vol"),
     )
     parser.add_argument("--cache-path", required=True)
     parser.add_argument("--json", default=None)

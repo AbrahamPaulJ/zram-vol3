@@ -14,7 +14,7 @@
    "sample": "A-6.8",
    "kernel": "6.8.0-147-generic",
    "distribution": "Ubuntu 24.04",
-   "source": "check_truth_A.json",
+   "source": "check_truth_A-6.8.json",
    "marker_pages": 16384,
    "marker_pages_verified": 16384,
    "swapped": 12260,
@@ -30,7 +30,7 @@
     "V1": 9195
    },
    "swap_cache_hits": 0,
-   "swapped_pages_per_second": 2130,
+   "swapped_pages_per_second": 2560,
    "failures": 0
   },
   {

@@ -3,7 +3,7 @@
 #
 """Sums the per-sample ``check_truth`` results of the lab images into one file.
 
-Reads ``results/check_truth_A.json``, ``check_truth_B-7.0.0-43.json`` and ``check_truth_C-6.1.json``
+Reads ``results/check_truth_A-6.8.json``, ``check_truth_B-7.0.0-43.json`` and ``check_truth_C-6.1.json``
 and writes per-sample rows plus totals over the three kernels (6.8, 7.0, 6.1). With ``--truth DIR``
 (the samples' ground-truth folders), it also compares each ``results/<sample>.linux.zram.Devices.txt``
 with the guest's ``mm_stat`` recorded right before the dump.
@@ -24,7 +24,7 @@ RESULTS = os.path.join(ROOT, "results")
 
 SAMPLES = [
     # name, result file, kernel, distribution
-    ("A-6.8", "check_truth_A.json", "6.8.0-147-generic", "Ubuntu 24.04"),
+    ("A-6.8", "check_truth_A-6.8.json", "6.8.0-147-generic", "Ubuntu 24.04"),
     (
         "B-7.0.0-43",
         "check_truth_B-7.0.0-43.json",
