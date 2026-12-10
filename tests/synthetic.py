@@ -453,10 +453,24 @@ class Machine:
 
     # Volatility objects
 
-    def build(self, banner: str = None) -> Tuple[contexts.Context, str, str]:
-        """Returns (context, kernel layer name, symbol table name)."""
+    def build(
+        self, banner: str = None, file_backed: bool = False
+    ) -> Tuple[contexts.Context, str, str]:
+        """Returns (context, kernel layer name, symbol table name).
+
+        ``file_backed`` puts physical memory in a temporary file (a ``FileLayer``), so a saved
+        configuration can rebuild every layer.
+        """
         context = contexts.Context()
-        memory = physical.BufferDataLayer(context, "memory", "memory", bytes(self.phys))
+        if file_backed:
+            handle, path = tempfile.mkstemp(suffix=".raw")
+            with os.fdopen(handle, "wb") as out:
+                out.write(bytes(self.phys))
+            self._memory_path = path
+            context.config["memory.location"] = "file:" + _pathname2url(path)
+            memory = physical.FileLayer(context, "memory", "memory")
+        else:
+            memory = physical.BufferDataLayer(context, "memory", "memory", bytes(self.phys))
         context.add_layer(memory)
         context.config["kernel.memory_layer"] = "memory"
         context.config["kernel.page_map_offset"] = self.pml4 * PAGE

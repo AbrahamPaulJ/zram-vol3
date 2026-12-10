@@ -31,6 +31,30 @@ PAGE_OTHER = "other"
 PAGE_UNMAPPED = "unmapped"
 
 
+def construct_if_missing(
+    context: interfaces.context.ContextInterface,
+    config_path: str,
+    requirement: interfaces.configuration.RequirementInterface,
+) -> None:
+    """Builds a layer or symbol table requirement from its saved configuration, if not built yet.
+
+    Volatility reloads a ``--save-config`` file with ``ConstructionMagic``, which builds a layer's
+    swap layer list as a plain list: it neither builds each zram swap layer before the kernel
+    layer that depends on it, nor the layers and symbols nested inside a zram swap layer. Both
+    layer classes here call this for those requirements, so ``-c`` restores them.
+    """
+    if not isinstance(requirement, interfaces.configuration.ConstructableRequirementInterface):
+        return
+    if not requirement.unsatisfied(context, config_path):
+        return
+    from volatility3.framework.automagic import construct_layers
+
+    magic = construct_layers.ConstructionMagic(
+        context, interfaces.configuration.path_join("automagic", "ConstructionMagic")
+    )
+    magic(context, config_path, requirement)
+
+
 class ZramSwapLayer(interfaces.layers.DataLayerInterface):
     """One zram swap area: offset ``slot * 4096 + n`` is byte ``n`` of the page in ``slot``."""
 
@@ -49,6 +73,8 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
         metadata: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(context=context, config_path=config_path, name=name, metadata=metadata)
+        for requirement in self.get_requirements():
+            construct_if_missing(context, config_path, requirement)
         self._kernel_layer = self.config["kernel_layer"]
         kernel_layer = context.layers[self._kernel_layer]
         self._module = context.module(
@@ -202,6 +228,14 @@ class ZramSwapMixin:
         self._swap_by_type: Dict[int, str] = {}
         join = interfaces.configuration.path_join
         count = self.config.get(join("swap_layers", "number_of_elements"), 0) or 0
+        swap_path = join(config_path, "swap_layers")
+        for swap_type in range(count):
+            if self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None) is not None:
+                construct_if_missing(
+                    context,
+                    swap_path,
+                    requirements.TranslationLayerRequirement(name=f"swap_layers{swap_type}"),
+                )
         for swap_type in range(count):
             layer_name = self.config.get(join("swap_layers", f"swap_layers{swap_type}"), None)
             if isinstance(layer_name, str):

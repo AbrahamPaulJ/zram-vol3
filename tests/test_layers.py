@@ -10,6 +10,7 @@ entry (type 29) and an empty PTE. The process layer is built the way
 """
 
 import hashlib
+import json
 
 import pytest
 from volatility3.framework import exceptions
@@ -274,3 +275,35 @@ def test_vmcoreinfo_kernel_layer_keeps_its_class():
     prot_none = (resident_pte & ~1) | (1 << swap_pte.PAGE_BIT_PROTNONE)
     assert not swap_pte.is_swap_pte(prot_none)
     assert not proc._page_is_valid(prot_none)
+
+
+def test_saved_configuration_reloads():
+    """A configuration saved with the layer installed (--save-config) rebuilds it (-c)."""
+    from volatility3.framework import contexts, interfaces
+    from volatility3.framework.automagic import construct_layers
+
+    era = synthetic.ERAS["6.8"]
+    m = synthetic.Machine(era)
+    z = synthetic.ZramBuilder(m)
+    expected = populate(z)
+    synthetic.add_swap_areas(m, z, disk_swap=False)
+    pml4 = m.new_address_space()
+    m.set_pte(pml4, BASE, swap_pte.encode(0, 1))
+    context, layer_name, table = m.build(file_backed=True)
+    assert automagic.install(context, layer_name, table, 0) == [0]
+    saved = context.layers[layer_name].build_configuration()
+
+    fresh = contexts.Context()
+    path = "plugins.Test.kernel.layer_name"
+    # Same round trip as vol --save-config / -c: a flat JSON object.
+    text = json.dumps(dict(saved), sort_keys=True)
+    fresh.config.splice(path, interfaces.configuration.HierarchicalDict(json.loads(text)))
+    requirement = requirements.TranslationLayerRequirement(name="layer_name")
+    magic = construct_layers.ConstructionMagic(fresh, "automagic.ConstructionMagic")
+    magic(fresh, "plugins.Test.kernel", requirement)
+    rebuilt = fresh.layers[fresh.config[path]]
+    assert type(rebuilt) is layers.LinuxZramIntel32e
+    swap = fresh.layers[rebuilt.swap_layer_for(0)]
+    assert isinstance(swap, layers.ZramSwapLayer)
+    proc = process_layer(fresh, rebuilt.name, pml4)
+    assert hashlib.sha256(proc.read(BASE, 4096)).hexdigest() == expected[1][1]
