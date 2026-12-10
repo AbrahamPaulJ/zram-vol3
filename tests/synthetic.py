@@ -165,6 +165,7 @@ def build_isf(
     comp_algs_count: int = 4,
     extra_types: Optional[Dict[str, dict]] = None,
     constant_data: Optional[Dict[str, bytes]] = None,
+    extra_enums: Optional[Dict[str, dict]] = None,
 ) -> dict:
     """ISF for one era. ``symbols`` maps name to (address, type).
 
@@ -342,6 +343,7 @@ def build_isf(
     constants = {name: era.flag_shift + i for i, name in enumerate(era.flags)}
     constants["__NR_ZRAM_PAGEFLAGS"] = era.flag_shift + len(era.flags)
     enums = {"zram_pageflags": {"size": 4, "base": "unsigned int", "constants": constants}}
+    enums.update(extra_enums or {})
     return {
         "metadata": {
             "format": "6.2.0",
@@ -383,6 +385,7 @@ class Machine:
             self.map(self.pml4, VMEMMAP + i * PAGE, self.alloc_pfn(), PTE_FLAGS)
         self.symbols: Dict[str, Tuple[int, dict]] = {}
         self.extra_types: Dict[str, dict] = {}
+        self.extra_enums: Dict[str, dict] = {}
         self.constant_data: Dict[str, bytes] = {}
 
     # Physical memory and paging
@@ -508,6 +511,7 @@ class Machine:
             self.symbols,
             extra_types=self.extra_types,
             constant_data=self.constant_data,
+            extra_enums=self.extra_enums,
         )
         handle, path = tempfile.mkstemp(suffix=".json")
         with os.fdopen(handle, "w") as out:
@@ -712,13 +716,31 @@ def add_swap_areas(
     return areas
 
 
+# enum pageflags as in the 6.8 ISF (PG_uptodate 3).
+PAGEFLAGS = {"PG_locked": 0, "PG_writeback": 1, "PG_uptodate": 3, "PG_head": 6}
+
+
+def set_folio_flags(m: Machine, folio: int, uptodate: bool = True) -> None:
+    """Puts ``enum pageflags`` in the ISF and writes ``folio->flags`` (PG_uptodate or not)."""
+    m.extra_enums["pageflags"] = {"size": 4, "base": "unsigned int", "constants": PAGEFLAGS}
+    m.write_u64(folio, (1 << PAGEFLAGS["PG_uptodate"]) if uptodate else 0)
+
+
 def add_swap_cache(
-    m: Machine, swap_type: int, pages: Dict[int, int], shadows=(), folios=None
-) -> None:
+    m: Machine,
+    swap_type: int,
+    pages: Dict[int, int],
+    shadows=(),
+    folios=None,
+    not_uptodate=(),
+    raw_entries=None,
+) -> int:
     """swapper_spaces[swap_type][0].i_pages holds ``pages`` {swap offset: pfn} and value entries.
 
     The XArray has two levels (a shift-6 head node and shift-0 leaves) so the walk descends.
-    Offsets must be below 16384 (one address space).
+    Offsets must be below 16384 (one address space). Folios at offsets in ``not_uptodate`` have
+    ``PG_uptodate`` clear; ``raw_entries`` {offset: word} are stored as given (internal entries).
+    Returns the head node's address.
     """
     spaces_table = m.kalloc(8 * 23)
     space = m.kalloc(192)
@@ -734,6 +756,7 @@ def add_swap_cache(
         for i in range(count):
             entries[first + i] = m.page_struct(head_pfn)
         heads[m.page_struct(head_pfn)] = first
+    entries.update(raw_entries or {})
     for offset, value in entries.items():
         chunk = offset >> 6
         if chunk not in leaves:
@@ -742,11 +765,16 @@ def add_swap_cache(
             m.write_u64(top + 40 + 8 * chunk, leaf + 2)
             leaves[chunk] = leaf
         m.write_u64(leaves[chunk] + 40 + 8 * (offset & 63), value)
-        if value & 1 == 0:
+        if value & 3 == 0:
             # folio->swap (page->private): the generic swp_entry_t of the folio's first page.
             m.write_u64(value + 40, (swap_type << 58) | heads.get(value, offset))
+            set_folio_flags(m, value, offset not in not_uptodate)
     m.write_u64(space + 8 + 8, top + 2)
     m.symbols["swapper_spaces"] = (spaces_table, _array(0, _ptr(_struct("address_space"))))
+    return top
+
+
+SWP_TB_BAD = ((1 << 64) - 1) & ~0b111
 
 
 def add_swap_table(
@@ -760,6 +788,9 @@ def add_swap_table(
     cluster_slots: int = 512,
     isf_cluster_slots: Optional[int] = 512,
     folio_swap_type: Optional[int] = None,
+    pfn_entries: bool = False,
+    not_uptodate=(),
+    bad=(),
 ) -> None:
     """The 6.18+ swap table: ``info->cluster_info[offset / C].table[offset % C]``.
 
@@ -767,7 +798,9 @@ def add_swap_table(
     {first offset: (head pfn, pages)} are large folios stored at every offset they cover. Each
     cluster that holds nothing keeps a NULL table. ``isf_cluster_slots`` None leaves
     ``struct swap_table`` out of the ISF (SWAPFILE_CLUSTER then unknown). ``folio_swap_type``
-    writes a different type into ``folio->swap`` (a stale or foreign entry).
+    writes a different type into ``folio->swap`` (a stale or foreign entry). ``pfn_entries``
+    stores folios in the 7.1+ format (``PFN << 2 | 0b10`` with a swap count of 1 in the top 4
+    bits, shadows with a count too); offsets in ``bad`` hold ``SWP_TB_BAD``.
     """
     clusters = (max_pages + cluster_slots - 1) // cluster_slots
     cluster_info = m.kalloc(32 * clusters) if 32 * clusters <= PAGE else None
@@ -781,6 +814,7 @@ def add_swap_table(
         for i in range(count):
             entries[first + i] = m.page_struct(head_pfn)
         heads[m.page_struct(head_pfn)] = first
+    entries.update({offset: SWP_TB_BAD for offset in bad})
     tables = {}
     for offset, value in entries.items():
         cluster = offset // cluster_slots
@@ -791,10 +825,17 @@ def add_swap_table(
                 raise ValueError("a swap table is at most one page")
             m.write_u64(cluster_info + 32 * cluster + 8, table)
             tables[cluster] = table
-        m.write_u64(tables[cluster] + 8 * (offset % cluster_slots), value)
-        if value & 1 == 0:
+        stored = value
+        if value & 7 == 0 and value != SWP_TB_BAD:
             entry_type = swap_type if folio_swap_type is None else folio_swap_type
             m.write_u64(value + 40, (entry_type << 58) | heads.get(value, offset))
+            set_folio_flags(m, value, offset not in not_uptodate)
+            if pfn_entries:
+                pfn = (value - VMEMMAP) // PAGE_STRUCT_SIZE
+                stored = (1 << 60) | (pfn << 2) | 0b10
+        elif pfn_entries and value & 1:
+            stored = (1 << 60) | value
+        m.write_u64(tables[cluster] + 8 * (offset % cluster_slots), stored)
     m.extra_types["swap_cluster_info"] = {
         "kind": "struct",
         "size": 32,
@@ -809,3 +850,8 @@ def add_swap_table(
             "size": 8 * isf_cluster_slots,
             "fields": {"entries": _field(0, _array(isf_cluster_slots, UL))},
         }
+
+
+# XArray internal entries (include/linux/xarray.h): XA_RETRY_ENTRY, XA_ZERO_ENTRY.
+RETRY_ENTRY = (256 << 2) | 2
+ZERO_ENTRY = (257 << 2) | 2
