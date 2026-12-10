@@ -790,7 +790,8 @@ and the encoding that matched is recorded with each page.
 - **LZ4 / LZ4HC**: the `lz4` package when installed, otherwise a pure-Python block decoder written
   from the LZ4 block format description [LZ4-BLOCK]; the two are cross-checked in the tests.
 - **Zstandard**: the `zstandard` package, or `compression.zstd` on Python 3.14 and later. A frame
-  whose header names a dictionary ID is reported as unsupported rather than attempted.
+  whose header names a dictionary ID is reported as unsupported rather than attempted; a frame
+  made with a raw-content dictionary has ID 0 and fails as a decompression error (section 7.2).
 - **deflate**: the standard library's `zlib` in raw mode.
 - **842**: reported as unsupported.
 
@@ -933,6 +934,12 @@ passes both checks on every kernel; no failure was recorded.
 | B (7.0) | 16,384 | 4,099 | 12,285 | 12,285 / 12,285 | 16,384 / 16,384 | 6,143 / 3,071 / 3,071 | V2: 9,214 objects, 164 spanning |
 | C (6.1) | 16,384 | 3,584 | 12,800 | 12,800 / 12,800 | 16,384 / 16,384 | 6,400 / 3,200 / 3,200 | V1: 9,600 objects, 94 spanning |
 
+The encoding column does not count independent confirmations: an object with index 0 decodes to
+the same PFN and index under V1 and V2 (`((pfn << 23) | 0) << 1` equals `(pfn << 24) | 0`), so it
+verifies under whichever is tried first. Every huge object has index 0 (one object per zspage),
+and so does the first object of every other zspage; only objects with a nonzero index tell V1 and
+V2 apart, and the result files do not record how many there were.
+
 Each page kind maps to the slot state it was designed to produce on all three kernels: text and
 half-zero pages are compressed, random pages are stored huge, and the repeated-pattern pages are
 same-filled. Swapped pages per device, all verified:
@@ -1068,8 +1075,9 @@ them, 19.6 and 19.4 s, and 20.3 and 19.7 s, with identical output. Runs with Vol
 
 ### 6.7 Tests without images
 
-The unit suite has 770 tests, which pass in 14.86 s (WSL 2, Python 3.12.3, Volatility 3 2.28.2;
-`tools/repo_facts.py`); `ruff check` and `ruff format --check` are clean. The unit tests run
+The unit suite has 770 tests, which pass in 16.2 s (`results/repo_facts.json`, fields
+`tests_passed` and `tests_seconds`, written by `tools/repo_facts.py`; WSL 2, Python 3.12.3,
+Volatility 3 2.28.2); `ruff check` and `ruff format --check` are clean. The unit tests run
 without a memory image: swap
 PTE decoding against a transcription of the kernel macros (round trips over random types and
 offsets, flag bits set, `pte_none` and non-swap types rejected); `obj` decoding for V1, V2 and V3;
@@ -1225,12 +1233,20 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
 - **Disk swap.** Pages on a swap partition or file are reported through the framework's
   `SwappedInvalidAddressException` with their offset, which an analyst with an image of the swap
   device can use. Reading disk swap is not part of this work.
-- **Unsupported algorithms and parameters.** 842 is not decoded. zstd frames that name a
-  dictionary are reported as unsupported. LZ4 blocks compressed with a dictionary carry no marker;
+- **Unsupported algorithms and parameters.** 842 is not decoded. A zstd frame is recognised as
+  a dictionary frame only if its header carries a dictionary ID, and is then reported as
+  unsupported; a raw-content dictionary (loaded by the kernel with
+  `zstd_create_cdict_byreference`) gives frames with dictionary ID 0, which fail as a
+  decompression error, so they too are reported, not guessed. LZ4 blocks compressed with a dictionary carry no marker;
   a block that references the dictionary fails decoding (the back-reference reaches before the
   start of the output) and is reported as a decompression error, while a block that does not
   reference it decodes correctly. Pages using a recompression algorithm whose name cannot be read are
   reported, not guessed.
+- **Failures after `is_valid()`.** `is_valid()` answers from the slot table without
+  decompressing (section 4.4), so a slot whose zsmalloc lookup or decompression fails passes
+  `is_valid()` and then raises `InvalidAddressException` on read. A plugin that tests `is_valid()`
+  and reads without catching can meet an exception it did not expect; this never happened on the
+  samples.
 - **Swap cache.** For pages that are both in the swap cache and in zram, the cached page is
   authoritative (section 2.2). The layer checks the swap cache before zram. Where the ISF has the
   `swapper_spaces` symbol (up to 6.17) it walks the XArray of the address space for the entry; where
@@ -1379,8 +1395,9 @@ The excerpts below are from sample D (`results/side_effects.json` and
    ```
 
    The plugin's Resident column is 2 pages higher for each process than the guest's pagemap count
-   in section 6.2; the cause of that difference was not traced. The Swapped and Recovered columns
-   equal the guest's counts.
+   in section 6.2: Volatility's page walk counts the present PTEs of the `[vvar]` mapping, which is
+   `VM_PFNMAP`, and the kernel's page walk behind pagemap skips such mappings. The Swapped and
+   Recovered columns equal the guest's counts.
 6. **Look for staged files.** `linux.zram.ShmemFiles` lists every tmpfs, `/dev/shm` and memfd file
    with its holder PIDs and how many of its pages came from zram; `--swapped` keeps only files with
    swapped pages, and `--path ... --dump` writes one file for hashing or reverse engineering. A
@@ -1620,11 +1637,14 @@ All paths are in the repository; `results/` files are written by the scripts in 
   `results/samples_release.tsv`.
 - 6.3 `linux.zram.Devices` against `mm_stat`: `results/before_after.json` (A, D) and
   `results/real_images.json` with `results/*.linux.zram.Devices.txt` (B, C).
-- 6.4 version-specific findings: `BRANCH-NOTES.md` and the tests in `tests/test_kernels_bc.py`.
+- 6.4 version-specific findings: section 6.4 itself and the tests and real-kernel fixtures in
+  `tests/test_kernels_bc.py`.
 - 6.5: `results/before_after.json`, `before_after_develop.json`, `bash_rows_D.json`,
   `side_effects.json`.
-- 5.4 and 6.6: `results/bench_codecs.json`, `timings.tsv`, `check_truth_*.json`; the ranges measured
-  under load in `BRANCH-NOTES.md`. Ratios are means of the two runs.
+- 5.4 and 6.6: `results/bench_codecs.json`, `timings.tsv`, `check_truth_*.json` (the 1,833 pages/s
+  run on A is `check_truth_A-6.8.json`); the B and C ranges measured under load come from earlier
+  runs whose outputs are not kept in `results/`, which is why section 5.4 calls them indicative.
+  Ratios are means of the two runs.
 - 5.3 vectors, 6.7 tests and eras: `results/repo_facts.json`.
 - Abstract, 4.9, 6.8 and conclusion (shmem files): `results/check_shmem_U3-probe-6.1.json`,
   `check_shmem_U3-probe-6.8.json`, `check_shmem_U3-probe-7.0.json` (`tools/check_shmem.py`), with
