@@ -13,15 +13,17 @@ swap entry, and the page's contents move into a zsmalloc object, compressed with
 Zstandard. The bytes are still inside a full physical memory image, yet Volatility 3 cannot reach
 them: its Intel translation layer treats every non-present entry as a page fault, and version 2.28.2
 contains no Linux swap code at all. Richard and Case solved the same problem in 2014 for Volatility
-2, on Mac OS X and on Linux zswap with LZO and zbud; this work carries their idea of transparent
-decompression to zram on zsmalloc, to current compressors and to Volatility 3. Plugins that read process memory (`linux.bash.Bash`,
+2, on Mac OS X and on Linux 3.11 zswap (LZO pages in zbud storage); their paper does not cover
+zram or zsmalloc. This work keeps their idea of transparent decompression; new here are zram on
+zsmalloc, Volatility 3, a layer transparent to every plugin across three kernel eras, current
+compressors, recovery of shmem files and an owner for every zram slot. Plugins that read process memory (`linux.bash.Bash`,
 `linux.psaux.PsAux`, `linux.envars.Envars`, `linux.vmayarascan.VmaYaraScan`, `linux.proc.Maps
 --dump`) therefore drop, blank or zero-fill exactly the pages of idle processes, and the output
 does not say so. This paper describes a translation layer that closes that gap without modifying
-the framework. A subclass of `LinuxIntel32e` decodes x86_64 swap entries; a data layer per zram
-swap area walks `struct zram`, the slot table and zsmalloc to produce the original 4 KiB page; and
-an automagic installs both under the kernel layer, so every process layer that any plugin builds
-inherits the behaviour. Version differences across Linux 5.15 to 7.x (slot flag layout, zsmalloc
+the framework. A mixin added to the Intel 64-bit class the stacker chose for the kernel layer
+decodes x86_64 swap entries; a data layer per zram swap area walks `struct zram`, the slot table
+and zsmalloc to produce the original 4 KiB page; and an automagic installs both under the kernel
+layer, so every process layer that any plugin builds inherits the behaviour. Version differences across Linux 5.15 to 7.x (slot flag layout, zsmalloc
 object encoding, the `zpdesc` descriptor) are resolved from the symbol table where possible and
 checked against an in-object tag where not. Pages that cannot be produced are reported as absent,
 never guessed. We evaluate on three lab images from three kernels with per-page SHA-256 ground
@@ -32,8 +34,8 @@ fill-time hash and their swap entries equal the kernel's pagemap. On the scenari
 uses Ubuntu's default zram configuration, `linux.bash.Bash` recovers all 14 commands of an
 attacker session (stock: 0) and a YARA rule finds 4,006 hits in an idle implant (stock: 70).
 
-Two kinds of memory in zram are not reached through any page table, and the work covers both.
-Files in tmpfs, `/dev/shm` and memfds, where fileless payloads are staged (MITRE ATT&CK
+The work also starts from zram itself rather than from page tables, for two purposes: to read
+memory that no page table points at, and to name the owner of every slot. Files in tmpfs, `/dev/shm` and memfds, where fileless payloads are staged (MITRE ATT&CK
 T1027.011; BPFDoor, PUMAKIT), keep their swap entries in the file's XArray, not in PTEs. A shmem
 reader walks every shmem superblock and `shmem_swaplist`, decodes value entries of any order
 (including the 2 MiB entries 7.0 writes when it swaps a large folio whole) and rebuilds each file.
@@ -176,7 +178,8 @@ swap areas.
 
 Two cases need a word. Shared memory and tmpfs pages are swapped through the page cache: the PTE
 is cleared and the swap entry is stored as a value entry in the file's mapping
-(`swp_to_radix_entry` in `mm/shmem.c`) [K-SHMEM]. The translation layer cannot reach them; a
+(`swp_to_radix_entry`, defined in `include/linux/swapops.h` and used in `mm/shmem.c`) [K-SWAPOPS]
+[K-SHMEM]. The translation layer cannot reach them; a
 separate reader does, from the file side (section 4.9). The other
 case is not a gap: a transparent huge page mapped by a PMD has that mapping split into 4 KiB PTEs
 when reclaim unmaps it (`TTU_SPLIT_HUGE_PMD` in `shrink_folio_list`) [K-VMSCAN], so the swap
@@ -340,9 +343,30 @@ Read from `drivers/block/zram/zram_drv.h`, `mm/zsmalloc.c` and `mm/swap.h` at ea
 
 The reader takes struct layouts, the `enum zram_pageflags` values (including `ZRAM_FLAG_SHIFT`,
 which is the value of the enumeration's first member in every version) and the presence or
-absence of members from the ISF. Only three facts are hard-coded, because they are macros: the swap
-entry encoding (unchanged in mainline from 4.19 to master), `MAX_POSSIBLE_PHYSMEM_BITS`, and the
-zsmalloc `obj` encodings.
+absence of members from the ISF. Preprocessor macros are not in DWARF, so the following are
+hard-coded, each with the value of the kernel source named (all files under `plugins/zram_support/`):
+
+| Macro or encoding | Value | Kernel source | Repo file |
+|---|---|---|---|
+| x86_64 swap PTE (`SWP_TYPE_BITS`, `SWP_OFFSET_FIRST_BIT`, inverted offset) | 5 type bits at 59 to 63, offset from bit 9 | `arch/x86/include/asm/pgtable_64.h` (unchanged in mainline from 4.19 to master) | `swap_pte.py` |
+| `MAX_POSSIBLE_PHYSMEM_BITS` | 52 with `CONFIG_X86_5LEVEL`, else `MAX_PHYSMEM_BITS` 46 | `arch/x86/include/asm/pgtable_64_types.h`, `sparsemem.h` | `kernel.py` |
+| zsmalloc `obj` encodings V1, V2, V3 (section 2.4) | per table in 2.4 | `mm/zsmalloc.c` | `kernel.py` |
+| `ZSPAGE_MAGIC` | 0x58 | `mm/zsmalloc.c` | `kernel.py` |
+| `OBJ_ALLOCATED_TAG` | 1 | `mm/zsmalloc.c` | `kernel.py` |
+| `ZS_HANDLE_SIZE` | 8 (`sizeof(unsigned long)`) | `mm/zsmalloc.c` | `kernel.py` |
+| `PAGE_SHIFT` | 12 | `arch/x86/include/asm/page_types.h` | `kernel.py` |
+| `__VMEMMAP_BASE_L4` | `0xffffea0000000000`, used only when the ISF has no `vmemmap_base` symbol | `arch/x86/include/asm/pgtable_64_types.h` | `kernel.py` |
+| `SWAP_ADDRESS_SPACE_SHIFT` | 14 | `mm/swap.h` (v6.8) | `swapcache.py` |
+| `SWAPFILE_CLUSTER` | 512 (`HPAGE_PMD_NR`) with `CONFIG_THP_SWAP`, else 256; taken from `struct swap_table` in the ISF when present | `mm/swap.h` (v6.18) | `swapcache.py` |
+| XArray internal entries (low bits `10`, node above 4096, retry and zero entries 256 and 257) | | `include/linux/xarray.h` | `xarray.py`, `swapcache.py` |
+| Generic `SWP_TYPE_SHIFT` | 58 (`BITS_PER_XA_VALUE` 63 minus `MAX_SWAPFILES_SHIFT` 5) | `include/linux/swapops.h` | `xarray.py`, `swapcache.py` |
+| `ZRAM_COMP_PRIORITY_MASK` | 0x3 | `drivers/block/zram/zram_drv.h` | `zram.py` |
+| `MINORBITS` | 20 | `include/linux/kdev_t.h` | `shmem.py` |
+| swap cgroup id size | 2 bytes (`unsigned short id` up to 6.13, the ISF's `struct swap_cgroup` size when present; two ids per `atomic_t` from 6.14) | `mm/swap_cgroup.c` | `owners.py` |
+
+All are correct for the kernel versions this work covers. A change to the zsmalloc values would
+make object verification fail (section 5.2) rather than return a wrong page; a change to the swap
+PTE or swap entry encodings would not be detected.
 
 ### 2.7 Where zram is deployed
 
@@ -445,24 +469,25 @@ and 778) do not address Linux swap.
 3. **Report absent rather than guess.** Every byte returned must come from a kernel structure
    reached by pointers and checked; any page that cannot be produced exactly is invalid, as it
    would be without this work, and the reason is available to the analyst.
-4. **Versions from data.** Struct layouts and enumerations come from the ISF; the few macros that
-   cannot are tabulated and verified at run time.
+4. **Versions from data.** Struct layouts and enumerations come from the ISF; the macros that
+   cannot are hard-coded and listed in section 2.6, and the zsmalloc ones are verified on every
+   object at run time (section 5.2).
 
 ### 4.2 Overview
 
 The layer graph after installation, for one zram swap area of type 0:
 
 ```
- process layers (one per task, built by plugins)        class: LinuxZramIntel32e
+ process layers (one per task, built by plugins)        class: same as the kernel layer
         |  copy class and config of the kernel layer
         v
- kernel layer "layer_name"                               class: LinuxZramIntel32e
-   |  present PTE                 |  swap PTE, type 0
+ kernel layer "layer_name"                               class: ZramIntel32e (all samples)
+   |  present PTE                 |  swap PTE, type 0           or LinuxZramIntel32e
    v                              v
  memory_layer (ELF / raw)      "zram_swap0"              class: ZramSwapLayer
                                   |  reads struct zram, table, zs_pool, struct page
                                   v
-                               "layer_name_zram_kernel"  class: LinuxIntel32e (plain copy)
+                               "layer_name_zram_kernel"  class: stock class (plain copy)
                                   |
                                   v
                                memory_layer
@@ -470,10 +495,23 @@ The layer graph after installation, for one zram swap area of type 0:
 
 Three components produce this graph.
 
-### 4.3 `LinuxZramIntel32e`: translating swap entries
+### 4.3 `ZramSwapMixin`: translating swap entries
 
-`LinuxZramIntel32e` subclasses `volatility3.framework.layers.intel.LinuxIntel32e` and overrides
-one method, `_translate`. It calls the parent; if the parent raises
+`ZramSwapMixin` overrides one method of an Intel 64-bit translation layer, `_translate`, and is
+combined with the class the stacker built for the kernel layer, which it keeps
+(`plugins/zram_support/layers.py`, `REPLACEMENTS`):
+
+| Stock kernel layer class | Built by | zram class |
+|---|---|---|
+| `LinuxIntel32e` | `LinuxIntelStacker` (banner scan) | `LinuxZramIntel32e` = `ZramSwapMixin` + `LinuxIntel32e` |
+| `Intel32e` | `LinuxIntelVMCOREINFOStacker` (any image with a VMCOREINFO note) | `ZramIntel32e` = `ZramSwapMixin` + `Intel32e` |
+
+Keeping the class matters for one case: `LinuxIntel32e` (through `LinuxMixin`) treats a PTE with
+`_PAGE_PROTNONE` set as present, while plain `Intel32e` tests the present bit only. Either way
+`PROT_NONE` pages behave as in stock Volatility on the same image, because the mixin applies the
+kernel's `pte_present` test (section 2.1) and never takes a `PROT_NONE` PTE for a swap entry.
+
+`_translate` calls the parent; if the parent raises
 `PagedInvalidAddressException` at the last level of the walk (the exception's `invalid_bits`
 equals the page shift, 12), it decodes the faulting entry with the kernel's swap macros. Then:
 
@@ -510,8 +548,10 @@ swap type. `read(offset, length, pad)` serves each page from an LRU cache of dec
 - written back, empty, or any decoding failure: raise `InvalidAddressException` (or return zeros
   only when the caller asked for `pad=True`, which is the framework's contract for every layer).
 
-`is_valid()` answers from the slot table alone (state and algorithm availability), without
-decompressing, so validity checks stay cheap.
+`is_valid()` answers from the swap cache and the slot table alone (state and algorithm
+availability), without decompressing, so validity checks stay cheap. The price is that a
+compressed slot whose zsmalloc lookup or decompression fails passes `is_valid()` and then raises
+`InvalidAddressException` on `read()`; this never happened on the samples.
 
 The swap layer reads kernel structures through a *plain* copy of the kernel layer, not through the
 kernel layer it serves. Otherwise the kernel layer would depend on the swap layer and the swap
@@ -531,19 +571,23 @@ translation layer requirement whose layer is a 64-bit Intel kernel layer with a 
 3. For each zram area, write a `swap_layers/swap_layers<type>` sub-configuration under the kernel
    layer's configuration path and construct a `ZramSwapLayer` there: the same configuration shape
    the Windows pagefile support uses.
-4. Record `nr_swapfiles`, set the configuration's `class` to `LinuxZramIntel32e`, remove the
-   stock kernel layer and add a `LinuxZramIntel32e` under the same name and configuration path.
+4. Record `nr_swapfiles`, look up the zram class for the kernel layer's class (`LinuxIntel32e` to
+   `LinuxZramIntel32e`, `Intel32e` to `ZramIntel32e`; any other class is left alone), set the
+   configuration's `class` to it, remove the stock kernel layer and add the zram class under the
+   same name and configuration path.
 
 Because the name is unchanged, plugins, `volshell` and `--save-config` all find the new layer
 where they expect the old one. Process layers inherit it with no further work:
 `GenericIntelProcess._add_process_layer()` copies the parent layer's configuration, changes
 `page_map_offset`, and instantiates `parent_layer.__class__`, so every process layer any plugin
-builds is a `LinuxZramIntel32e` with the same swap layers.
+builds has the kernel layer's zram class and the same swap layers.
 
-Two practical details. First, images that carry a VMCOREINFO note (such as QEMU
-`dump-guest-memory` output) are stacked by `LinuxIntelVMCOREINFOStacker`, which in 2.28.2 builds a
-plain `Intel32e` rather than `LinuxIntel32e`; the automagic accepts both and always installs the
-Linux class, which is what the banner stacker would have built. Second, `--zram-disable`
+Two practical details. First, every sample in section 6 is a QEMU `dump-guest-memory` ELF core
+with a VMCOREINFO note, which `LinuxIntelVMCOREINFOStacker` in 2.28.2 stacks as plain `Intel32e`.
+Every evaluated number therefore came from `ZramIntel32e`, for the kernel layer and for every
+process layer, as the result files record (`kernel_layer_class` and `process_layer_class` in
+`results/check_truth_*.json`); `LinuxZramIntel32e` is covered by the unit tests of
+`tests/test_layers.py` on a synthetic kernel. Second, `--zram-disable`
 (`BooleanRequirement`) leaves the stock layer in place, which gives the "before" view of any
 plugin with the same command. Any exception during installation is logged as a warning and the
 stock layer is kept, so the automagic can never make a plugin fail that would otherwise run.
@@ -580,7 +624,7 @@ The clean upstream design would be a Linux equivalent of the Windows code: a `Li
 translation and a `LinuxSwapLayers` automagic. We did not need it because three properties of
 Volatility 3 already give an extension everything required: translation layers are looked up by
 name, so a layer can be replaced in place; process layers copy their parent's class; and
-`_mapping()` accepts translations into any layer. The cost is one subclass of a framework class
+`_mapping()` accepts translations into any layer. The cost is one mixin over two framework classes
 and a layer replacement inside an automagic, both through public interfaces. If the maintainers
 prefer the mixin design, the code moves upstream with the same requirement names
 (`swap_layers`) the Windows layers already use.
@@ -1230,8 +1274,10 @@ Outside smear, a wrong page would require a wrong interpretation of a structure.
 each step: swap types must be below `nr_swapfiles` and must have been matched to a zram device by
 a back-pointer; slots must be inside the device; the zspage magic, size class, object index and
 the 64-bit handle tag must all agree; the decompressor must consume the whole stream and produce
-exactly 4096 bytes. A version mismatch in the hard-coded macros produces verification failures,
-which are reported, not wrong pages. An attacker with kernel write access can forge any of these
+exactly 4096 bytes. A version mismatch in the hard-coded zsmalloc macros produces verification
+failures, which are reported, not wrong pages; the swap PTE encoding (section 2.6) has no such
+check. <!-- PLACEHOLDER (review issue 9): swap cache folio PG_uptodate guard, text to come. -->
+An attacker with kernel write access can forge any of these
 structures, as with any memory forensics artefact; an attacker with only user-space control
 influences the page contents but not the slot table, handles or headers.
 
@@ -1365,6 +1411,8 @@ Linux kernel sources:
   present mappings, commit f22cc87f6c1f.
 - [K-SWAPH] `include/linux/swap.h` at v6.8 (`MAX_SWAPFILES_SHIFT`, special swap types).
   https://elixir.bootlin.com/linux/v6.8/source/include/linux/swap.h
+- [K-SWAPOPS] `include/linux/swapops.h` at v6.8 (`swp_to_radix_entry`, generic `SWP_TYPE_SHIFT`).
+  https://elixir.bootlin.com/linux/v6.8/source/include/linux/swapops.h
 - [K-SWAPH-MM] `mm/swap.h` and `mm/swap_state.c` at v6.8 (`SWAP_ADDRESS_SPACE_SHIFT`,
   `swapper_spaces`). https://elixir.bootlin.com/linux/v6.8/source/mm/swap.h
 - [K-SWAPTABLE] Kairui Song. mm, swap: use the swap table for the swap cache and switch API.
