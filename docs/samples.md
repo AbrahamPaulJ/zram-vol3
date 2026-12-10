@@ -47,7 +47,9 @@ cp 6.19.10-300.fc44.x86_64.json.xz S/619/
 for f in *.truth.tar.xz; do tar -C T -xJf "$f"; done
 ```
 
-One ISF per directory: Volatility picks the ISF by banner from the directory given with `-s`.
+One directory per kernel (the `tools/` commands in the README were run that way, for example
+`S/68` for A and D); `vol -s S` also works with all four below it, because Volatility picks the
+ISF whose banner matches the image.
 
 | Image | Bytes | SHA-256 (decompressed) |
 |---|---|---|

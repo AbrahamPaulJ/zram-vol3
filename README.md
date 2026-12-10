@@ -158,6 +158,12 @@ git clone <this repository> zram-vol3
 - `yara-python` (or `yara-x`) is only for `linux.zram.YaraScan` and the `linux.vmayarascan`
   example below.
 - The unit tests also need `pip install pytest`.
+- Windows (PowerShell; tested with Python 3.11 and release 2.28.2: every Quick start command, the
+  plugins and the unit tests): `python -m venv venv; venv\Scripts\activate`, then the same `pip`
+  and `vol` commands. Windows has no `sha256sum` or `xz`: check a download with
+  `Get-FileHash -Algorithm SHA256 FILE`, decompress an image with 7-Zip or
+  `python -c "import lzma, shutil; shutil.copyfileobj(lzma.open('D-6.8.elf.xz'), open('D-6.8.elf', 'wb'))"`,
+  and unpack a truth archive with the built-in `tar -xJf`. The `tools/*.sh` scripts need bash (WSL).
 
 ## Samples and symbols
 
@@ -179,11 +185,14 @@ output to expect: [`docs/samples.md`](docs/samples.md).
 | `U3-probe-7.0.elf` (U3 probe) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as above | 2,164,459,643 (141,756,144) | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | `F-fedora44.elf` (stock Fedora, fileless scenario) | Fedora 44, 6.19.10-300.fc44.x86_64 | Fedora's `zram-generator-defaults`: one device, lzo-rle | 2,164,459,643 (122,768,844) | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
 
-Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first. The whole set, with ISFs,
-truth archives and `SHA256SUMS`, is 1,822,760,938 bytes (`results/samples_release.tsv`). The ISF must
-include zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the
-probes share the ISFs of C, A and B; F has its own). Put it in a directory and pass that directory with `-s` (or copy it under
-`volatility3/symbols/linux/`).
+Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first.
+[`docs/samples.md`](docs/samples.md) gives the unpack commands and the layout the commands below
+use: `S` holds the ISFs, `T` the truth folders. The whole set, with ISFs, truth archives and
+`SHA256SUMS`, is 1,822,760,938 bytes (`results/samples_release.tsv`). The ISF must include
+zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the probes share
+the ISFs of C, A and B; F has its own). Pass the directory that holds it with `-s` (or copy it
+under `volatility3/symbols/linux/`). Volatility picks the ISF whose banner matches the image, so
+`-s S` works for every sample even with all four ISFs below it.
 
 To build an ISF for your own image:
 `dwarf2json linux --elf vmlinux --elf-types zram.ko --system-map System.map | xz > symbols/linux/NAME.json.xz`.
@@ -192,10 +201,10 @@ If the ISF has no zram types, Volatility runs as usual and logs that command.
 ## Quick start (sample D)
 
 ```
-vol -p zram-vol3/plugins -s symbols -f D-6.8.elf linux.zram.Devices
-vol -p zram-vol3/plugins -s symbols -f D-6.8.elf linux.bash.Bash --pid 1436
-vol -p zram-vol3/plugins -s symbols -f D-6.8.elf --zram-disable linux.bash.Bash --pid 1436   # the stock view
-vol -p zram-vol3/plugins -s symbols -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Devices
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.bash.Bash --pid 1436
+vol -p zram-vol3/plugins -s S -f D-6.8.elf --zram-disable linux.bash.Bash --pid 1436   # the stock view
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700
 ```
 
 `--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
@@ -365,28 +374,33 @@ every output line (`results/side_effects.json`):
 
 ## Reproducing the numbers
 
-All in WSL / Linux, from the repository root (`S` = symbol directory of the sample's kernel, `T` =
-directory holding the samples' truth folders, both from the sample download):
+All in WSL / Linux, from the repository root, with the venv of "Install" active (`../venv`).
+`S` = symbol directory of the sample's kernel (`S/68` for A and D), `T` = directory holding the
+truth folders, both as unpacked by `docs/samples.md`; give the images, `S` and `T` with their real
+paths (for example `../S` if they sit next to the clone):
 
 ```
-python3 tools/check_truth.py A-6.8.elf S T/A-6.8/marker.json --json results/check_truth_A.json
+python3 tools/check_truth.py A-6.8.elf S T/A-6.8/marker.json --json results/check_truth_A-6.8.json
 python3 tools/check_truth.py B-7.0.0-43.elf S T/B-7.0.0-43/marker.json --json results/check_truth_B-7.0.0-43.json
 python3 tools/check_truth.py C-6.1.elf S T/C-6.1/marker.json --json results/check_truth_C-6.1.json
 vol -q -p plugins -s S -f B-7.0.0-43.elf linux.zram.Devices > results/B-7.0.0-43.linux.zram.Devices.txt   # and C
 python3 tools/real_images.py results/real_images.json --truth T
 vol -q -p plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700 > results/D-6.8.linux.zram.Coverage.txt
-python3 tools/before_after.py --vol venv/bin/vol --symbols S --scenario D-6.8.elf T/D-6.8 \
+python3 tools/before_after.py --vol ../venv/bin/vol --symbols S --scenario D-6.8.elf T/D-6.8 \
     --devices A-6.8.elf A-6.8.elf T/A-6.8 --rule toy_implant.yar --out results/before_after.json
 python3 tools/bash_rows.py D-6.8.elf S T/D-6.8 1436 --json results/bash_rows_D.json
-python3 tools/side_effects.py --vol venv/bin/vol --symbols S --sample D=D-6.8.elf \
+python3 tools/side_effects.py --vol ../venv/bin/vol --symbols S --sample D=D-6.8.elf \
     --sample sample1=NON_ZRAM.elf --work WORK --out results/side_effects.json
-tools/time_plugins.sh venv/bin/vol S D-6.8.elf A-6.8.elf toy_implant.yar results/timings.tsv
+tools/time_plugins.sh ../venv/bin/vol S D-6.8.elf A-6.8.elf toy_implant.yar results/timings.tsv
 # U3 and U1 (CACHE: a Volatility cache directory for these runs; 6.1 and 6.8 as 7.0, B and C as A)
 python3 tools/check_shmem.py U3-probe-7.0.elf S T/U3-probe-7.0 --cache-path CACHE --json results/check_shmem_U3-probe-7.0.json
 python3 tools/check_owners.py A-6.8.elf S --marker T/A-6.8/marker.json --cache-path CACHE --json results/check_owners_A-6.8.json
 python3 tools/check_owners.py U3-probe-7.0.elf S --probe T/U3-probe-7.0 --cache-path CACHE --json results/check_owners_U3-probe-7.0.json
 python3 tools/check_yara.py D-6.8.elf S toy_implant.yar --cache-path CACHE --json results/check_yara_D-6.8.json
 python3 tools/u1u3_summary.py results/u1u3_summary.json
+# F: score the stock and plugin outputs recorded in the truth folder (T/F-fedora44/vol), then condense
+python3 tools/check_fileless.py T/F-fedora44 T/F-fedora44/vol
+python3 tools/fileless_summary.py T/F-fedora44 results/fileless_F-fedora44.json
 python3 tools/repo_facts.py results/repo_facts.json
 python3 tools/bench_codecs.py --json results/bench_codecs.json
 python3 tools/check_claims.py
