@@ -5,8 +5,8 @@ RAM, on the zsmalloc allocator) readable to every existing Linux plugin. Without
 treats a page swapped to zram as missing; with it, the page is decompressed on demand and read like
 any resident page.
 
-Status: **work in progress** (written 2026-12-11). This README is a stub; the numbers below are
-measured, and everything not yet run on a real image says so.
+Status: **work in progress** (2026-12-11). This README is a stub; every number below is measured,
+and everything not yet run on a real image says so.
 
 ## What works so far
 
@@ -47,6 +47,24 @@ Sample `A-6.8` (lab): same kernel, three zram swap devices at equal priority, lz
 | zsmalloc objects | 9,195, all V1; 129 span two pages |
 | swap cache | looked up for every swapped page: 0 hits (the marker was idle) |
 | Swapped pages read through the process layer | 508 to 587 pages/s |
+
+### Before / after on a realistic image (sample `D-6.8`)
+
+Ubuntu's own `systemd-zram-generator` defaults (zram0, lzo-rle, swappiness 60), an SSH attacker
+session, a toy implant holding a fake C2 URL and key, redis with a planted credential, then memory
+pressure from `stress-ng`. Same commands, same Volatility 3 2.28.2; "with layer" only adds
+`-p zram-vol3/plugins`. Ground truth from inside the guest.
+
+| Question | Stock | With layer | Ground truth |
+|---|---|---|---|
+| `linux.bash.Bash`: attacker commands recovered | 0 of 14 | **14 of 14** (with send times; plus one non-command row `part))` from the plugin's heap scan) | 14, heap 100% in zram |
+| `linux.vmayarascan` (toy rule) on the implant: hits | 70 | **4,006** | 2,003 C2 URL + 2,003 key |
+| `linux.proc.Maps --dump` (implant): non-zero pages | 2,381 | **3,671**; 1,290 of the 1,305 swapped pages now non-zero, the other 15 are same-filled zero pages | 2,419 present, 1,305 swapped |
+| `linux.zram.Coverage`: swapped pages recovered | (layer off) | bash 427 / 427, implant 1,305 / 1,305, redis 329 / 329 | |
+| `linux.zram.Devices` vs `mm_stat` | | same 378, huge 9, compressed 9,931,842 bytes, pool 2,920 pages = 11,960,320 bytes: all equal | |
+| `linux.psaux`, `linux.envars` | complete | unchanged | |
+| Time, `linux.bash.Bash` / `vmayarascan` (WSL) | 14.4 s / 17.9 s | 27.6 s / 37.0 s | |
+| Time, `linux.pslist.PsList` (no swapped reads) | 17.8 s | 16.1 to 19.6 s | |
 
 ### Decompression speed
 
