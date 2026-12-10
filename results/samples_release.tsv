@@ -1,0 +1,14 @@
+file	bytes	seconds	source_bytes
+A-6.8.elf.xz	117434660	256	2164459643
+A-6.8.truth.tar.xz	684592		8246412
+6.8.0-147-generic.json.xz	3334976		
+B-7.0.0-43.elf.xz	762541736	878	2164459643
+B-7.0.0-43.truth.tar.xz	682940		8236206
+7.0.0-43-generic.json.xz	3839060		
+C-6.1.elf.xz	158547828	351	2164394051
+C-6.1.truth.tar.xz	668720		8323698
+6.1.0-58-cloud-amd64.json.xz	1803384		
+D-6.8.elf.xz	306062764	1114	2164459643
+D-6.8.truth.tar.xz	3413120		27547569
+toy_implant.yar	326		
+total	1359015132		

@@ -1,0 +1,7 @@
+Volatility 3 Framework 2.28.2
+
+PID	Comm	Resident	Swapped	Recovered	Compressed	Same-filled	Huge	In swap cache	zram unreadable	Disk swap	Special swap entries	Other non-present	Recovered % of swapped
+
+700	redis-server	2087	329	329	321	5	3	0	0	0	0	0	100.0
+1436	bash	526	427	427	409	18	0	0	0	0	0	0	100.0
+1462	python3	2421	1305	1305	1290	15	0	0	0	0	0	0	100.0

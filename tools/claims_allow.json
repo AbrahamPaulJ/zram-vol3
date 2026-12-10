@@ -27,5 +27,9 @@
   "60": "vm.swappiness of sample D (guest configuration, vm/SAMPLES.md)",
   "3.11": "Linux kernel version studied by Richard and Case (2014)",
   "2": "product name: Volatility 2",
-  "12": "Debian release (Debian 12)"
+  "12": "Debian release (Debian 12)",
+  "5.1": "kernel version (lzo-rle became the zram default)",
+  "7.0": "kernel version (sample B)",
+  "1088": "Volatility 3 pull request number (AArch64 support)",
+  "33": "Fedora release number (zram default since Fedora 33)"
 }

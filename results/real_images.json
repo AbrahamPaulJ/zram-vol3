@@ -1,0 +1,197 @@
+{
+ "totals": {
+  "samples": 3,
+  "marker_pages": 49152,
+  "marker_pages_verified": 49152,
+  "swapped": 37345,
+  "swapped_verified": 37345,
+  "zsmalloc_objects": 28009,
+  "spanning_objects": 387,
+  "failures": 0
+ },
+ "samples": [
+  {
+   "sample": "A-6.8",
+   "kernel": "6.8.0-147-generic",
+   "distribution": "Ubuntu 24.04",
+   "source": "check_truth_A.json",
+   "marker_pages": 16384,
+   "marker_pages_verified": 16384,
+   "swapped": 12260,
+   "swapped_verified": 12260,
+   "by_device": {
+    "type 0 (lzo-rle)": "4137/4137",
+    "type 1 (lz4)": "4049/4049",
+    "type 2 (zstd)": "4074/4074"
+   },
+   "zsmalloc_objects": 9195,
+   "spanning_objects": 129,
+   "encodings": {
+    "V1": 9195
+   },
+   "swap_cache_hits": 0,
+   "swapped_pages_per_second": 2130,
+   "failures": 0
+  },
+  {
+   "sample": "B-7.0.0-43",
+   "kernel": "7.0.0-43-generic",
+   "distribution": "Ubuntu 24.04 HWE",
+   "source": "check_truth_B-7.0.0-43.json",
+   "marker_pages": 16384,
+   "marker_pages_verified": 16384,
+   "swapped": 12285,
+   "swapped_verified": 12285,
+   "by_device": {
+    "type 0 (lzo-rle)": "4187/4187",
+    "type 1 (lz4)": "4155/4155",
+    "type 2 (zstd)": "3943/3943"
+   },
+   "zsmalloc_objects": 9214,
+   "spanning_objects": 164,
+   "encodings": {
+    "V2": 9214
+   },
+   "swap_cache_hits": 0,
+   "swapped_pages_per_second": 2764,
+   "failures": 0
+  },
+  {
+   "sample": "C-6.1",
+   "kernel": "6.1.0-58-cloud-amd64",
+   "distribution": "Debian 12",
+   "source": "check_truth_C-6.1.json",
+   "marker_pages": 16384,
+   "marker_pages_verified": 16384,
+   "swapped": 12800,
+   "swapped_verified": 12800,
+   "by_device": {
+    "type 0 (lzo-rle)": "4096/4096",
+    "type 1 (lz4)": "4608/4608",
+    "type 2 (zstd)": "4096/4096"
+   },
+   "zsmalloc_objects": 9600,
+   "spanning_objects": 94,
+   "encodings": {
+    "V1": 9600
+   },
+   "swap_cache_hits": 0,
+   "swapped_pages_per_second": 2438,
+   "failures": 0
+  }
+ ],
+ "devices_vs_mm_stat": {
+  "B-7.0.0-43": {
+   "zram0": {
+    "algorithm": "lzo-rle",
+    "guest_mm_stat": {
+     "orig_data_size": 20971520,
+     "compr_data_size": 5904064,
+     "mem_used_total": 7294976,
+     "same_pages": 1049,
+     "huge_pages": 1048
+    },
+    "plugin": {
+     "pages_stored": 5120,
+     "same_filled": 1049,
+     "huge": 1048,
+     "compressed_bytes": 5904064,
+     "pool_pages": 1781
+    },
+    "all_equal": true
+   },
+   "zram1": {
+    "algorithm": "lz4",
+    "guest_mm_stat": {
+     "orig_data_size": 20938752,
+     "compr_data_size": 5882851,
+     "mem_used_total": 7233536,
+     "same_pages": 1038,
+     "huge_pages": 1039
+    },
+    "plugin": {
+     "pages_stored": 5112,
+     "same_filled": 1038,
+     "huge": 1039,
+     "compressed_bytes": 5882851,
+     "pool_pages": 1766
+    },
+    "all_equal": true
+   },
+   "zram2": {
+    "algorithm": "zstd",
+    "guest_mm_stat": {
+     "orig_data_size": 18980864,
+     "compr_data_size": 4781140,
+     "mem_used_total": 6365184,
+     "same_pages": 984,
+     "huge_pages": 984
+    },
+    "plugin": {
+     "pages_stored": 4634,
+     "same_filled": 984,
+     "huge": 984,
+     "compressed_bytes": 4781140,
+     "pool_pages": 1554
+    },
+    "all_equal": true
+   }
+  },
+  "C-6.1": {
+   "zram0": {
+    "algorithm": "lzo-rle",
+    "guest_mm_stat": {
+     "orig_data_size": 20451328,
+     "compr_data_size": 5607660,
+     "mem_used_total": 6049792,
+     "same_pages": 1024,
+     "huge_pages": 1025
+    },
+    "plugin": {
+     "pages_stored": 4993,
+     "same_filled": 1024,
+     "huge": 1025,
+     "compressed_bytes": 5607660,
+     "pool_pages": 1477
+    },
+    "all_equal": true
+   },
+   "zram1": {
+    "algorithm": "lz4",
+    "guest_mm_stat": {
+     "orig_data_size": 22024192,
+     "compr_data_size": 6077548,
+     "mem_used_total": 6516736,
+     "same_pages": 1156,
+     "huge_pages": 1155
+    },
+    "plugin": {
+     "pages_stored": 5377,
+     "same_filled": 1156,
+     "huge": 1155,
+     "compressed_bytes": 6077548,
+     "pool_pages": 1591
+    },
+    "all_equal": true
+   },
+   "zram2": {
+    "algorithm": "zstd",
+    "guest_mm_stat": {
+     "orig_data_size": 20123648,
+     "compr_data_size": 5093767,
+     "mem_used_total": 5513216,
+     "same_pages": 1026,
+     "huge_pages": 1024
+    },
+    "plugin": {
+     "pages_stored": 4913,
+     "same_filled": 1026,
+     "huge": 1024,
+     "compressed_bytes": 5093767,
+     "pool_pages": 1346
+    },
+    "all_equal": true
+   }
+  }
+ }
+}

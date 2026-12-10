@@ -26,15 +26,16 @@
   "7.x"
  ],
  "synthetic_era_count": 9,
- "tests_passed": 688,
+ "tests_passed": 725,
  "tests_failed": 0,
- "tests_seconds": 11.0,
+ "tests_seconds": 16.6,
  "tests_per_file": {
   "tests/test_codecs.py": 581,
+  "tests/test_kernels_bc.py": 11,
   "tests/test_layers.py": 27,
-  "tests/test_real_fixture.py": 14,
+  "tests/test_real_fixture.py": 40,
   "tests/test_swap_pte.py": 9,
   "tests/test_zram_eras.py": 57
  },
- "pytest_summary": "688 passed in 9.70s"
+ "pytest_summary": "725 passed, 1 warning in 15.10s"
 }

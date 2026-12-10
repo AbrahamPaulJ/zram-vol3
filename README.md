@@ -5,9 +5,32 @@ RAM, on the zsmalloc allocator) readable to every existing Linux plugin. Without
 treats a page swapped to zram as missing; with it, the page is decompressed on demand and read like
 any resident page. No framework patch and no change to any plugin: only `-p zram-vol3/plugins`.
 
-Status: **work in progress** (2026-12-11). Every number below comes from a file in `results/`,
-produced by the scripts in `tools/` (see "Reproducing the numbers"); `tools/check_claims.py` fails
-if this README holds a number that is not in those files.
+Status (2026-12-11): tested on real memory images of three kernel lines, **6.1, 6.8 and 7.0**:
+all **37,345 of 37,345** swapped marker pages decode to the bytes the process wrote, on LZO-RLE,
+LZ4 and Zstandard devices. The full write-up is [`docs/paper.md`](docs/paper.md)
+([PDF](docs/paper.pdf)). Every number below comes from a file in `results/`, produced by the
+scripts in `tools/` (see "Reproducing the numbers"); `tools/check_claims.py` fails if this README
+holds a number that is not in those files.
+
+## Deployment and scope
+
+zram is the default swap on several systems, so a memory image of them can hold idle processes'
+pages compressed in RAM: Fedora has used swap on zram by default since Fedora 33; ChromeOS and
+Android use zram as their swap mechanism; Pop!_OS enables it by default; and systemd's
+`zram-generator` makes it a one-file setup anywhere else (sources in `docs/paper.md`, "Where zram is
+deployed"). Ubuntu and Debian do not enable it by default but package it. Servers rarely use zram;
+on an image without zram every plugin's output is unchanged ("No side effects" below). The case it is built for is a desktop, laptop, developer VM or Chromebook-class
+machine with an idle shell, agent or implant whose pages were reclaimed before acquisition.
+
+Out of scope, with reasons:
+
+- **zswap** (a compressed cache in front of a disk swap device) is a separate subsystem with its own
+  tree; not read.
+- **arm64**: Volatility 3 has no AArch64 Linux support yet (pull request 1088 is open), so Android
+  images cannot be loaded at all; the swap PTE decoding here is x86_64 only.
+- **Kernels before 5.15**: the slot layouts from 5.15 on are covered (5.15 by synthetic tests only).
+- **Live acquisitions**: a page that moved between zram and RAM during acquisition is smeared like
+  any other page (paper, "Smear in live acquisitions"). The samples here are consistent QEMU dumps.
 
 ## Install
 
@@ -29,19 +52,22 @@ git clone <this repository> zram-vol3
 
 ## Samples and symbols
 
-The ISF must include zram.ko's types (zram is a module), so the samples come with their own symbol
-file. Put it in a directory and pass that directory with `-s` (or copy it under
-`volatility3/symbols/linux/`):
+Four memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
+symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums. Download:
+**SAMPLES_URL** (placeholder until the samples are published). What each sample proves and the
+output to expect: [`docs/samples.md`](docs/samples.md).
 
-| File | Bytes | sha256 |
-|---|---|---|
-| `A-6.8.elf` (lab: three zram devices, lzo-rle / lz4 / zstd) | 2,164,459,643 | `884503350cc40b2cc9f7f5abf50dac88d03a3b73b9bf5239acf2692d5e97d875` |
-| `D-6.8.elf` (scenario: Ubuntu defaults, attacker session, implant) | 2,164,459,643 | `ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017` |
-| `symbols/6.8.0-147-generic.json.xz` (vmlinux + zram.ko) | | |
+| Sample | Kernel | zram | Image bytes (download, xz) | sha256 of the image |
+|---|---|---|---|---|
+| `A-6.8.elf` (lab) | Ubuntu 24.04, 6.8.0-147-generic | three devices: lzo-rle, lz4, zstd | 2,164,459,643 (117,434,660) | `884503350cc40b2cc9f7f5abf50dac88d03a3b73b9bf5239acf2692d5e97d875` |
+| `B-7.0.0-43.elf` (lab) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as A | 2,164,459,643 (762,541,736) | `d3ce568125f75a02ba148e64e2943f8fc33bb540882843dc6c1ada0d5a3672c8` |
+| `C-6.1.elf` (lab) | Debian 12, 6.1.0-58-cloud-amd64 | as A | 2,164,394,051 (158,547,828) | `256beec2f22394618312ca9df33d1921a81484b915014dd2c0f119980b8cce14` |
+| `D-6.8.elf` (scenario) | Ubuntu 24.04, 6.8.0-147-generic | Ubuntu's `systemd-zram-generator` defaults | 2,164,459,643 (306,062,764) | `ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017` |
 
-Download location: not published yet. Both images are QEMU `dump-guest-memory` ELF cores of an
-Ubuntu 24.04 guest, kernel 6.8.0-147-generic; ground truth was recorded inside the guest
-(`vm/SAMPLES.md` in the entry folder).
+Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first. The whole set, with ISFs,
+truth archives and `SHA256SUMS`, is 1,359,015,132 bytes (`results/samples_release.tsv`). The ISF must include zram.ko's types (zram is a module), so each kernel comes with its
+own symbol file. Put it in a directory and pass that directory with `-s` (or copy it under
+`volatility3/symbols/linux/`).
 
 To build an ISF for your own image:
 `dwarf2json linux --elf vmlinux --elf-types zram.ko --system-map System.map | xz > symbols/linux/NAME.json.xz`.
@@ -58,6 +84,37 @@ vol -p zram-vol3/plugins -s symbols -f D-6.8.elf linux.zram.Coverage --pid 1436 
 
 `--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
 time is Volatility loading the symbol file (timings below).
+
+## Real images: every marker page checked (samples A, B, C)
+
+Each lab image has three zram swap devices at equal priority (lzo-rle, lz4, zstd) and a marker
+process with 16,384 pages whose SHA-256 was recorded in the guest at fill time; the guest's pagemap
+was read right before the dump. `tools/check_truth.py` reads every page through the process layer
+Volatility builds and compares both the swap entry and the page hash (`results/check_truth_*.json`,
+summed in `results/real_images.json`):
+
+| Sample | Kernel | Swapped pages, hash = fill time | lzo-rle / lz4 / zstd | zsmalloc objects (encoding) | Read rate |
+|---|---|---|---|---|---|
+| A | 6.8 (Ubuntu 24.04) | **12,260 / 12,260** | 4,137 / 4,049 / 4,074, all verified | 9,195 (V1), 129 span two pages | 2,130 pages/s |
+| B | 7.0 (Ubuntu 24.04 HWE) | **12,285 / 12,285** | 4,187 / 4,155 / 3,943, all verified | 9,214 (V2, `zpdesc`), 164 span | 2,764 pages/s |
+| C | 6.1 (Debian 12) | **12,800 / 12,800** | 4,096 / 4,608 / 4,096, all verified | 9,600 (V1, zsmalloc as a module), 94 span | 2,438 pages/s |
+| **Total** | three kernels | **37,345 / 37,345** | | 28,009 objects, 387 span | |
+
+- All 49,152 marker pages (resident and swapped) match their fill-time hash; 0 failures.
+- The swap entry decoded from each PTE equals the guest's pagemap for every swapped page.
+- The swap cache was checked for every swapped page: 0 hits (the marker was idle). On 7.0 the swap
+  cache is the per-cluster swap table, read as such.
+- `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C and D (pages stored,
+  same-filled, huge, compressed bytes, pool pages): `results/real_images.json` (B, C) and
+  `results/before_after.json` (A, D).
+- Read rate: swapped pages read cold through the process layer, page walk included. B and C shared
+  the machine with other Volatility jobs, so treat the column as indicative.
+
+The first runs on B and C failed, and the fixes are what made them pass: dwarf2json types
+`swap_info` as an unsized array on both, so the layer was silently not installed on C (now indexed
+by hand up to `nr_swapfiles`); `inuse_pages` is an `atomic64_t` on 7.0; the kernel version now
+comes from the ISF's own banner; and 7.0's swap cache is the swap table, not `swapper_spaces`.
+Details: paper, "Version-specific findings".
 
 ## Before / after on a realistic image (sample D)
 
@@ -100,26 +157,16 @@ With the layer, bash also has work stock does not: it parses the 15 recovered en
 that stock reads as missing. About 1 s is fixed cost: finding the swap areas and then making
 Volatility forget the types it resolved for that (see "No side effects").
 
-## Sample A: every marker page checked
-
-Same kernel, three zram swap devices at equal priority (lzo-rle, lz4, zstd), a marker process
-(PID 1396) with 16,384 pages whose SHA-256 was recorded in the guest at fill time, and the guest's
-pagemap read right before the dump. `tools/check_truth.py` reads every page through the process
-layer Volatility builds and compares (`results/check_truth_A.json`):
-
-| Check | Result |
-|---|---|
-| Marker pages whose SHA-256 matches | **16,384 / 16,384** (12,260 swapped, the rest resident) |
-| per device | lzo-rle 4,137 / 4,137, lz4 4,049 / 4,049, zstd 4,074 / 4,074 |
-| Swap entry decoded from each PTE equals pagemap | 12,260 / 12,260 |
-| zsmalloc objects behind those pages | 9,195, all obj encoding V1 (as for 6.8); 129 span two pages |
-| Swap cache | checked for every swapped page: 0 hits (the marker was idle) |
-| Swapped pages read through the process layer | 2,130 pages/s (12,260 reads in 5.8 s), each read cold, page walk included |
-| `linux.zram.Devices` against `mm_stat`, three devices | all equal (`results/before_after.json`) |
-
 ## No side effects
 
-With the layer installed, the only pages that change are those behind a zram swap entry:
+With the layer installed, the only pages that change are those behind a zram swap entry.
+`tools/side_effects.py` runs 37 stock Linux plugins with and without `--zram-disable` and compares
+every output line (`results/side_effects.json`):
+
+| Image | Identical | Differ | What differs |
+|---|---|---|---|
+| a 6.8 image without zram | 37 of 37 | 0 | |
+| sample D | 33 of 37 | 4 | lines added, none lost: `linux.bash.Bash` +15 rows (the recovered history); `linux.envars.Envars` +7 lines, the environment of `(sd-pam)` (PID 869), whose stack page is in zram; `linux.library_list.LibraryList` 78 lines stock, 313 with the layer. `linux.malware.malfind.Malfind` lists the same regions; 4 hexdump lines that stock shows as zeros now show the page's bytes |
 
 - The kernel layer keeps the class the framework chose: QEMU dumps get a plain `Intel32e` from the
   VMCOREINFO stacker, so the layer becomes `ZramIntel32e`; banner-stacked dumps get
@@ -128,8 +175,6 @@ With the layer installed, the only pages that change are those behind a zram swa
   resolved types for good. Plugins that attach their own classes later (`linux.ip` does, for
   `net_device`) would then get plain structures, so the automagic makes the symbol space forget
   them again.
-- `tools/side_effects.py` runs 37 stock Linux plugins with and without `--zram-disable` on a
-  non-zram sample and on sample D and compares every line (`results/side_effects.json`).
 
 ## How a swapped page is read
 
@@ -139,8 +184,9 @@ With the layer installed, the only pages that change are those behind a zram swa
    at byte `offset * 4096`. Types without a zram layer raise the framework's
    `SwappedInvalidAddressException` (disk swap) or the original page fault (migration, hwpoison,
    device and marker entries).
-3. `ZramSwapLayer` checks the swap cache first (`swapper_spaces[type][offset >> 14]`, an XArray),
-   because a page there is the current copy. Otherwise it reads `zram->table[offset]`.
+3. `ZramSwapLayer` checks the swap cache first (`swapper_spaces[type][offset >> 14]`, an XArray, or
+   on 6.18 and later the swap table of the slot's cluster), because a page there is the current
+   copy. Otherwise it reads `zram->table[offset]`.
 4. Same-filled slots expand their 8-byte word; huge slots are stored raw; compressed slots go through
    zsmalloc (handle, obj, `struct page`, zspage, size class, object header check, second page if the
    object spans) and the device's algorithm.
@@ -149,6 +195,8 @@ With the layer installed, the only pages that change are those behind a zram swa
 
 | Part | State |
 |---|---|
+| Kernels on real images | 6.1 (Debian 12), 6.8 (Ubuntu 24.04), 7.0 (Ubuntu 24.04 HWE): every marker page verified (above) |
+| Kernels on synthetic tests only | 9 synthetic kernel eras from 5.15 to 7.x, including 46-bit physical address builds and the obj encoding of 7.3+ |
 | Pure-Python LZO1X and LZO-RLE decoder | Written from the kernel's `Documentation/staging/lzo.rst`. Passes the vectors from the kernel's own `lib/lzo/lzo1x_compress.c` (built as a userspace harness) and from liblzo2 |
 | lz4 / lz4hc, zstd, deflate | `lz4` package or a pure-Python block decoder; `zstandard` (or `compression.zstd` on Python 3.14+); `zlib`. A missing package is reported, never guessed |
 | x86_64 swap PTE decoding | `__swp_type` / `__swp_offset` with the L1TF inverted offset |
@@ -159,11 +207,12 @@ With the layer installed, the only pages that change are those behind a zram swa
 
 ## Still needs a real image
 
-- Kernels other than 6.8 (6.1, the 6.17 HWE kernel with zpdesc and the V2 encoding, 7.x): unit-tested
-  on synthetic kernels only.
-- Recompression (priority bits): impossible on Ubuntu 6.8 (`CONFIG_ZRAM_MULTI_COMP` off); unit-tested only.
-- Written-back pages and a swap cache hit on a real image (both unit-tested on synthetic kernels).
-- Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts): unit-tested only.
+- Recompression (priority bits): none of the three kernel builds sets `CONFIG_ZRAM_MULTI_COMP`;
+  unit-tested only.
+- Written-back pages and a swap cache hit on a real image (both unit-tested on synthetic kernels; on
+  real images only the "not in the swap cache" case occurs).
+- Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), 5.15, and 7.3 or later:
+  unit-tested only.
 
 ## Notes
 
@@ -173,37 +222,69 @@ With the layer installed, the only pages that change are those behind a zram swa
 - A configuration saved with `--save-config` while the layer was installed rebuilds the layer on
   `-c`; `--zram-disable` does not undo it there.
 - `--parallelism threads` fails on these samples with stock Volatility 2.28.2 as well.
+- Stock `linux.lsmod.Lsmod` fails on sample B (7.0) in Volatility 2.28.2 with or without the layer:
+  7.0's `struct taint_flag` has no `module` member.
 
 ## Reproducing the numbers
 
-All in WSL / Linux, from the repository root (`S` = symbol directory, `T` = truth directory of the
-sample, from the VM pipeline):
+All in WSL / Linux, from the repository root (`S` = symbol directory of the sample's kernel, `T` =
+directory holding the samples' truth folders, both from the sample download):
 
 ```
 python3 tools/check_truth.py A-6.8.elf S T/A-6.8/marker.json --json results/check_truth_A.json
+python3 tools/check_truth.py B-7.0.0-43.elf S T/B-7.0.0-43/marker.json --json results/check_truth_B-7.0.0-43.json
+python3 tools/check_truth.py C-6.1.elf S T/C-6.1/marker.json --json results/check_truth_C-6.1.json
+vol -q -p plugins -s S -f B-7.0.0-43.elf linux.zram.Devices > results/B-7.0.0-43.linux.zram.Devices.txt   # and C
+python3 tools/real_images.py results/real_images.json --truth T
+vol -q -p plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700 > results/D-6.8.linux.zram.Coverage.txt
 python3 tools/before_after.py --vol venv/bin/vol --symbols S --scenario D-6.8.elf T/D-6.8 \
     --devices A-6.8.elf A-6.8.elf T/A-6.8 --rule toy_implant.yar --out results/before_after.json
 python3 tools/bash_rows.py D-6.8.elf S T/D-6.8 1436 --json results/bash_rows_D.json
+python3 tools/side_effects.py --vol venv/bin/vol --symbols S --sample D=D-6.8.elf \
+    --sample sample1=NON_ZRAM.elf --work WORK --out results/side_effects.json
 tools/time_plugins.sh venv/bin/vol S D-6.8.elf A-6.8.elf toy_implant.yar results/timings.tsv
 python3 tools/repo_facts.py results/repo_facts.json
 python3 tools/bench_codecs.py --json results/bench_codecs.json
 python3 tools/check_claims.py
 ```
 
+`tools/package_samples.sh` builds the download set (xz images, ISFs, truth archives, `SHA256SUMS`)
+and writes `results/samples_release.tsv`; `tools/render_paper.py` renders `docs/paper.pdf` from
+`docs/paper.md`.
+
 ## Tests
 
-`python -m pytest` (no image needed): 688 tests, all passing on release and develop (`results/repo_facts.json`). They cover the codecs
-(vectors from real compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table
-entry layouts, obj encodings, spanning / huge / same-filled / written-back slots), the layers, the
+`python -m pytest` (no image needed): 725 tests, all passing in 15.1 s (WSL 2, Python 3.12.3,
+Volatility 2.28.2; `results/repo_facts.json`). They cover the codecs (vectors from real
+compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
+encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the
 automagic, `--save-config` reload and the swap cache (XArray, large folios) on a synthetic kernel
-with real page tables, and raw values taken from a real 6.8 image. `ruff check` and
-`ruff format --check` are clean.
+with real page tables, and raw slot and page bytes taken from real 6.8, 7.0 and 6.1 images.
+`ruff check` and `ruff format --check` are clean.
 
 ## Prior work
 
-Richard and Case, "In lieu of swap: Analyzing compressed RAM in Mac OS X and Linux", DFRWS 2014
-(Volatility 2, zswap/zbud on Linux 3.11). This entry brings their transparent-decompression idea to
-Volatility 3 for zram on zsmalloc.
+Golden G. Richard III and Andrew Case, "In lieu of swap: Analyzing compressed RAM in Mac OS X and
+Linux", DFRWS 2014, first made compressed memory readable to a memory forensics framework. Their
+Volatility 2 work decompressed Mac OS X's WKdm pages and, on Linux, zswap's LZO pages held in zbud
+storage (kernel 3.11), and set the goal that every plugin should see compressed pages transparently.
+This entry takes that idea and that goal from them. What is new here:
+
+- **zram on zsmalloc**, the design Linux distributions adopted since: the zram slot table (whose flag
+  and entry layouts changed several times), zsmalloc objects in three encodings, `zpdesc`, huge and
+  same-filled slots, and the 6.18+ swap table. The 2014 paper covers zswap and zbud only.
+- **Volatility 3**, which had no Linux swap code at all.
+- **Transparent to every existing plugin**: the swapped page is produced inside the kernel layer's
+  translation, so `bash`, `psaux`, `envars`, `vmayarascan`, `proc.Maps --dump` and the rest read it
+  with no change (the 2014 Linux support reached plugins through a rewritten `linux_dump_maps`).
+- **Three kernel eras on real images** (6.1, 6.8, 7.0), checked page by page against hashes
+  recorded in the guest, with the layout read from the ISF and every object verified against the
+  kernel's own header tag.
+- **Current compressors**: LZO-RLE (the kernel default since 5.1, which general LZO libraries do
+  not decode), LZ4 and Zstandard, plus a clean-room pure-Python LZO and LZO-RLE decoder.
+
+The crash utility also reads zram pages in kernel crash dumps, inside its interactive commands;
+see the paper's "Related work" for it and for Windows compressed-memory work in Volatility.
 
 ## AI disclosure
 

@@ -1,0 +1,125 @@
+# Memory samples
+
+Download: **SAMPLES_URL** (placeholder until the samples are published).
+
+Four memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging), each an ELF
+core written by QMP `dump-guest-memory` with the guest paused, so the image is consistent (no
+smear). Each comes with the symbol file (ISF) of its kernel, which includes the zram module's
+types, and the ground truth recorded inside the guest. The guest is a disposable VM made for these
+samples: its user, password and SSH key exist only there, and no data from the host machine is in
+the images.
+
+## Files
+
+| File | What | Bytes |
+|---|---|---|
+| `A-6.8.elf.xz` | sample A, xz-compressed | 117,434,660 |
+| `B-7.0.0-43.elf.xz` | sample B | 762,541,736 |
+| `C-6.1.elf.xz` | sample C | 158,547,828 |
+| `D-6.8.elf.xz` | sample D | 306,062,764 |
+| `6.8.0-147-generic.json.xz` | ISF for A and D (vmlinux plus zram.ko types) | 3,334,976 |
+| `7.0.0-43-generic.json.xz` | ISF for B | 3,839,060 |
+| `6.1.0-58-cloud-amd64.json.xz` | ISF for C | 1,803,384 |
+| `A-6.8.truth.tar.xz`, `B-7.0.0-43.truth.tar.xz`, `C-6.1.truth.tar.xz` | ground-truth folder of each lab sample | 684,592 / 682,940 / 668,720 |
+| `D-6.8.truth.tar.xz` | ground-truth folder of sample D | 3,413,120 |
+| `toy_implant.yar` | the YARA rule used on sample D | 326 |
+| `SHA256SUMS` | SHA-256 of every file above | |
+
+Total: 1,359,015,132 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
+least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
+compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
+dump time (below).
+
+```
+sha256sum -c SHA256SUMS
+xz -dk A-6.8.elf.xz                     # 2,164,459,643 bytes; about 2 GiB per image once decompressed
+mkdir -p S/68 S/70 S/61 T
+cp 6.8.0-147-generic.json.xz S/68/; cp 7.0.0-43-generic.json.xz S/70/; cp 6.1.0-58-cloud-amd64.json.xz S/61/
+for f in *.truth.tar.xz; do tar -C T -xJf "$f"; done
+```
+
+One ISF per directory: Volatility picks the ISF by banner from the directory given with `-s`.
+
+| Image | Bytes | SHA-256 (decompressed) |
+|---|---|---|
+| `A-6.8.elf` | 2,164,459,643 | `884503350cc40b2cc9f7f5abf50dac88d03a3b73b9bf5239acf2692d5e97d875` |
+| `B-7.0.0-43.elf` | 2,164,459,643 | `d3ce568125f75a02ba148e64e2943f8fc33bb540882843dc6c1ada0d5a3672c8` |
+| `C-6.1.elf` | 2,164,394,051 | `256beec2f22394618312ca9df33d1921a81484b915014dd2c0f119980b8cce14` |
+| `D-6.8.elf` | 2,164,459,643 | `ec6f439ba83c345febd7ac64c10dcf0ecbf2dc9cd28b95f9231620be18fbb017` |
+
+## Lab samples A, B, C: what they prove
+
+Same recipe on three kernels: three zram swap devices at equal priority (zram0 lzo-rle, zram1 lz4,
+zram2 zstd, 1 GB each), disk swap off, `vm.swappiness=200`; a marker process in its own systemd
+scope maps 16,384 pages and fills page `i` by kind `i mod 4` (text, random, one repeated 8-byte
+word, half zero), recording the SHA-256 of each page at fill time; cgroup `memory.reclaim` pushes
+about three quarters of it into zram; `/proc/PID/pagemap` is read right before the dump and again
+after it (no entry changed).
+
+| Sample | Kernel | Marker PID | What it exercises |
+|---|---|---|---|
+| A | Ubuntu 24.04, 6.8.0-147-generic | 1396 | zsmalloc obj encoding V1, `comp_algs`, `swapper_spaces` swap cache |
+| B | Ubuntu 24.04 HWE, 7.0.0-43-generic | 1411 | encoding V2, `zpdesc`, the `handle` plus `attr` slot entry, swap table (6.18+), unsized `swap_info`, `atomic64_t` counters |
+| C | Debian 12, 6.1.0-58-cloud-amd64 | 633 | `char compressor[]`, encoding V1, zsmalloc built as a module, unsized `swap_info` |
+
+Check one with:
+
+```
+python3 tools/check_truth.py B-7.0.0-43.elf S/70 T/B-7.0.0-43/marker.json --json out.json
+```
+
+Expected output (sample B; the timings vary):
+
+```
+all pages: 16384/16384 verified
+zram slot state per kind: {('text', 'compressed'): 3072, ('random', 'huge'): 3071, ('same', 'same-filled'): 3071, ('halfz', 'compressed'): 3071}
+zsmalloc obj encodings matched: {'V2': 9214}
+swapped pages found in the swap cache, per kind: {}
+swapped pages on type 0 (lzo-rle): 4187/4187 verified
+swapped pages on type 1 (lz4): 4155/4155 verified
+swapped pages on type 2 (zstd): 3943/3943 verified
+```
+
+| Sample | All pages | Swapped, per device (lzo-rle / lz4 / zstd) | Encodings | Full output |
+|---|---|---|---|---|
+| A | 16384/16384 verified | 4137/4137, 4049/4049, 4074/4074 | `{'V1': 9195}` | `results/check_truth_A-6.8.txt` |
+| B | 16384/16384 verified | 4187/4187, 4155/4155, 3943/3943 | `{'V2': 9214}` | `results/check_truth_B-7.0.0-43.txt` |
+| C | 16384/16384 verified | 4096/4096, 4608/4608, 4096/4096 | `{'V1': 9600}` | `results/check_truth_C-6.1.txt` |
+
+`linux.zram.Devices` on each should equal the `mm_stat` lines in the sample's
+`zram_state_predump.txt` (pages stored = first field / 4096, compressed bytes = second field,
+pool pages = third field / 4096, same-filled = sixth, huge = eighth).
+
+The truth folder of a lab sample holds `marker.json` (per page: address, kind, fill-time SHA-256,
+raw pagemap entry, swap type and offset), `marker.after.json` (re-read after the dump),
+`marker_summary.txt`, `zram_setup.txt` and `zram_state_predump.txt` (`/proc/swaps`, `zramctl`,
+`comp_algorithm`, `mm_stat` and kernel config lines), `reclaim.txt`, `recompress.txt` (why
+recompression could not be exercised: `CONFIG_ZRAM_MULTI_COMP` is off), `dump_truth/` (process list,
+modules, kernel) and `sha256.txt`.
+
+## Scenario sample D: what it proves
+
+An image made to resemble an incident rather than a test, on Ubuntu 24.04 (6.8.0-147-generic) with
+the Ubuntu package's own `systemd-zram-generator` configuration (one device, lzo-rle, 983.5 MiB,
+`vm.swappiness` left at its default):
+
+- redis-server (PID 700) holding a planted fake credential (`svc:billing:db_password`);
+- an SSH login whose interactive bash (PID 1436) received 14 attacker-style commands, starting with
+  `unset HISTFILE`, with `~/.bash_history` deleted first, so the heap is the only record;
+- a benign stand-in implant (`python3 ./updater.py`, PID 1462) that builds a fake C2 URL and key at
+  run time and keeps them in its heap;
+- then idle time and two `stress-ng --vm` bursts, which pushed the idle processes' pages into zram.
+
+Expected results (`results/before_after.json`, `results/D-6.8.linux.zram.Coverage.txt`):
+
+| Command | Stock (`--zram-disable`) | With the layer |
+|---|---|---|
+| `linux.bash.Bash --pid 1436` | 0 history rows | 15 rows: the 14 typed commands and 1 row of real heap data (`part))`) |
+| `linux.vmayarascan.VmaYaraScan --pid 1462 --yara-file toy_implant.yar` | 70 hits | 4,006 hits |
+| `linux.zram.Coverage --pid 1436 1462 700` | | swapped 427 / 1,305 / 329, recovered 100.0% of each |
+
+The truth folder holds the typed commands (`commands_typed.txt`), the session log, the PIDs,
+per-process pagemap before and after the dump (`procs.json`, `procs.after.json`), where the planted
+strings were found in `/proc/PID/mem` after the dump (`strings_found.json`), the stress log, the zram
+state before the dump, and `baseline/`, the stock Volatility output recorded when the sample was
+made.
