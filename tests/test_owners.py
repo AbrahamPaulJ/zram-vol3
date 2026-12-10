@@ -253,21 +253,39 @@ def test_process_owner_index():
 
 
 def test_owner_fallbacks_in_the_plugin():
-    from volatility3.plugins.linux import zram as zram_plugins
+    from volatility3.plugins.zram_support.utilities import ZramUtilities
 
     class NoCache:
         def swap_cache_pfn(self, slot):
             return 77 if slot == 3 else None
 
-    mixin = zram_plugins._OwnerIndexMixin()
+    owners_of = ZramUtilities.slot_owners
     index = owners.SlotOwnerIndex()
     index.add(0, 5, owners.Owner(owners.OWNER_PROCESS, pid=1, address=0x1000))
-    assert mixin._owners_for(index, NoCache(), 0, 5)[0].pid == 1
-    assert mixin._owners_for(index, NoCache(), 0, 3)[0].kind == owners.OWNER_SWAP_CACHE
-    assert mixin._owners_for(index, NoCache(), 0, 0)[0].kind == owners.OWNER_HEADER
-    assert mixin._owners_for(index, NoCache(), 0, 9)[0].kind == owners.OWNER_NONE
+    assert owners_of(index, NoCache(), 0, 5)[0].pid == 1
+    assert owners_of(index, NoCache(), 0, 3)[0].kind == owners.OWNER_SWAP_CACHE
+    assert owners_of(index, NoCache(), 0, 0)[0].kind == owners.OWNER_HEADER
+    assert owners_of(index, NoCache(), 0, 9)[0].kind == owners.OWNER_NONE
     # --no-owners: no index, nothing is claimed.
-    assert mixin._owners_for(None, NoCache(), 0, 0)[0].kind == owners.OWNER_NONE
+    assert owners_of(None, NoCache(), 0, 0)[0].kind == owners.OWNER_NONE
+
+
+def test_plugins_require_the_versioned_helpers():
+    """Every linux.zram plugin declares a VersionRequirement on ZramUtilities (F4)."""
+    from volatility3.framework.configuration import requirements
+    from volatility3.plugins.linux import zram as zram_plugins
+    from volatility3.plugins.zram_support.utilities import ZramUtilities
+
+    plugins = [zram_plugins.Devices, zram_plugins.Pages, zram_plugins.Coverage, zram_plugins.Slots]
+    plugins += [zram_plugins.ShmemFiles, zram_plugins.ShmemPages]
+    for plugin in plugins:
+        found = [
+            r
+            for r in plugin.get_requirements()
+            if isinstance(r, requirements.VersionRequirement) and r._component is ZramUtilities
+        ]
+        assert len(found) == 1, plugin
+    assert ZramUtilities.version == (1, 0, 0)
 
 
 def test_fedora_mem_cgroup_ids_xarray():

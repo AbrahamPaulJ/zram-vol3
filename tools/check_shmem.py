@@ -158,9 +158,11 @@ def main() -> None:
             "Unreadable",
             "Holes",
             "On shmem_swaplist",
-            "Holder PIDs",
         ):
             info[column] = row[column]
+        # One PID on the file's row, one child row per further holder (ShmemFiles 2.0.0).
+        holders = [row["Holder PID"]] + [c["Holder PID"] for c in row.get("__children", [])]
+        info["Holder PIDs"] = ",".join(str(pid) for pid in holders if pid is not None) or None
         with open(os.path.join(outdir, row["File output"]), "rb") as handle:
             data = handle.read()
         hashes = page_hashes(data, obj["npages"])
