@@ -1,0 +1,497 @@
+# This file is Copyright 2026 the zram-vol3 authors and licensed under the Volatility Software License 1.0
+# which is available at https://www.volatilityfoundation.org/license/vsl-v1.0
+#
+"""Shmem files (U3) and the slot owner index / swap cgroups (U1) on a synthetic kernel.
+
+The machine holds three shmem superblocks and one other filesystem:
+
+* ``/dev/shm`` (tmpfs): ``a.bin``, 7 pages: page 0 resident, pages 1 to 5 in swap (zram slots 3
+  "same-filled", 4 "huge", 5 "written back", 6 "empty", 1 compressed), page 6 a hole;
+* ``/mnt/x`` (tmpfs): ``b.bin``, also inode number 2 (tmpfs numbers restart per mount): one page,
+  a single value entry stored at ``xa_head`` (slot 2);
+* ``shm_mnt`` (internal): ``memfd:evil`` with an order-1 swap entry (slots 1 and 2, two pages)
+  and an order-2 resident folio (pages 2 to 5); ``SYSV00001234`` and ``dev/zero``, empty; a
+  directory inode (skipped);
+* an inode only on ``shmem_swaplist`` (not on any ``s_inodes``) holding a disk swap entry (type 1)
+  and an entry of a type that is no swap device (29);
+* an ext4 superblock whose files are not shmem.
+
+``shmem_inode_info`` takes the 6.1 layout (``swaplist`` a direct member) or the 6.8 / 7.0 layout
+(``swaplist`` two anonymous levels down).
+"""
+
+import hashlib
+
+import pytest
+from volatility3.plugins.zram_support import automagic, owners, shmem, xarray
+
+from . import synthetic
+from .test_zram_eras import populate
+
+_f = synthetic._field
+_b = synthetic._base
+_p = synthetic._ptr
+_s = synthetic._struct
+UL = synthetic.UL
+S_IFREG = 0o100644
+S_IFDIR = 0o040755
+
+INODE_SIZE = 640
+SII_61 = {"swapped": 24, "swaplist": 56, "vfs_inode": 144}
+SII_68 = {"swapped": 24, "union": 32, "swaplist_in_union": 16, "vfs_inode": 152}
+
+
+def _types(layout):
+    types = {
+        "list_head": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"next": _f(0, UL), "prev": _f(8, UL)},
+        },
+        "hlist_head": {"kind": "struct", "size": 8, "fields": {"first": _f(0, UL)}},
+        "hlist_node": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"next": _f(0, UL), "pprev": _f(8, UL)},
+        },
+        "hlist_bl_node": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"next": _f(0, UL), "pprev": _f(8, UL)},
+        },
+        "qstr": {"kind": "struct", "size": 16, "fields": {"name": _f(8, _p(_b("char")))}},
+        "dentry_d_u": {"kind": "union", "size": 16, "fields": {"d_alias": _f(0, _s("hlist_node"))}},
+        "dentry": {
+            "kind": "struct",
+            "size": 192,
+            "fields": {
+                "d_flags": _f(0, _b("unsigned int")),
+                "d_hash": _f(8, _s("hlist_bl_node")),
+                "d_parent": _f(24, _p(_s("dentry"))),
+                "d_name": _f(32, _s("qstr")),
+                "d_inode": _f(48, _p(_s("inode"))),
+                "d_u": _f(176, {"kind": "union", "name": "dentry_d_u"}),
+            },
+        },
+        "inode_dentry_union": {
+            "kind": "union",
+            "size": 16,
+            "fields": {"i_dentry": _f(0, _s("hlist_head"))},
+        },
+        "inode": {
+            "kind": "struct",
+            "size": INODE_SIZE,
+            "fields": {
+                "i_mode": _f(0, _b("unsigned int")),
+                "i_sb": _f(40, _p(_s("super_block"))),
+                "i_mapping": _f(48, _p(_s("address_space"))),
+                "i_ino": _f(64, UL),
+                "i_size": _f(80, _b("long int")),
+                "i_sb_list": _f(280, _s("list_head")),
+                "unnamed_field_1": _f(
+                    312, {"kind": "union", "name": "inode_dentry_union"}, anonymous=True
+                ),
+                "i_data": _f(376, _s("address_space")),
+            },
+        },
+        "address_space": {
+            "kind": "struct",
+            "size": 192,
+            "fields": {
+                "host": _f(0, _p(_s("inode"))),
+                "i_pages": _f(8, _s("xarray")),
+                "nrpages": _f(88, UL),
+            },
+        },
+        "super_block": {
+            "kind": "struct",
+            "size": 1408,
+            "fields": {
+                "s_list": _f(0, _s("list_head")),
+                "s_dev": _f(16, _b("unsigned int")),
+                "s_type": _f(40, _p(_s("file_system_type"))),
+                "s_inodes": _f(1352, _s("list_head")),
+            },
+        },
+        "file_system_type": {"kind": "struct", "size": 8, "fields": {}},
+        "vfsmount": {
+            "kind": "struct",
+            "size": 16,
+            "fields": {"mnt_root": _f(0, UL), "mnt_sb": _f(8, _p(_s("super_block")))},
+        },
+    }
+    if layout == "6.1":
+        sii_fields = {
+            "swapped": _f(SII_61["swapped"], UL),
+            "swaplist": _f(SII_61["swaplist"], _s("list_head")),
+            "vfs_inode": _f(SII_61["vfs_inode"], _s("inode")),
+        }
+    else:
+        types["sii_inner"] = {
+            "kind": "struct",
+            "size": 32,
+            "fields": {
+                "shrinklist": _f(0, _s("list_head")),
+                "swaplist": _f(SII_68["swaplist_in_union"], _s("list_head")),
+            },
+        }
+        types["sii_union"] = {
+            "kind": "union",
+            "size": 32,
+            "fields": {
+                "dir_offsets": _f(0, _s("list_head")),
+                "unnamed_field_0": _f(0, {"kind": "struct", "name": "sii_inner"}, anonymous=True),
+            },
+        }
+        sii_fields = {
+            "swapped": _f(SII_68["swapped"], UL),
+            "unnamed_field_0": _f(
+                SII_68["union"], {"kind": "union", "name": "sii_union"}, anonymous=True
+            ),
+            "vfs_inode": _f(SII_68["vfs_inode"], _s("inode")),
+        }
+    types["shmem_inode_info"] = {"kind": "struct", "size": 800, "fields": sii_fields}
+    return types
+
+
+class World:
+    """Builds the shmem objects on a synthetic machine."""
+
+    def __init__(self, m, layout):
+        self.m = m
+        self.layout = layout
+        sii = SII_61 if layout == "6.1" else SII_68
+        self.vfs_inode = sii["vfs_inode"]
+        self.swaplist_offset = (
+            sii["swaplist"] if layout == "6.1" else sii["union"] + sii["swaplist_in_union"]
+        )
+        self.swapped_offset = sii["swapped"]
+        self.super_blocks = m.kalloc(16)
+        self.fs_type = m.kalloc(8)
+        self.other_fs = m.kalloc(8)
+        self.swaplist = m.kalloc(16)
+        self.shm_mnt = m.kalloc(8)
+        self._sbs = []
+        self._swaplist_nodes = []
+
+    def list_init(self, head):
+        self.m.write_u64(head, head)
+        self.m.write_u64(head + 8, head)
+
+    def list_add(self, head, node):
+        """Appends ``node`` at the tail."""
+        m = self.m
+        prev = int.from_bytes(m.phys[m._phys_of(head + 8) : m._phys_of(head + 8) + 8], "little")
+        m.write_u64(node, head)
+        m.write_u64(node + 8, prev)
+        m.write_u64(prev, node)
+        m.write_u64(head + 8, node)
+
+    def superblock(self, dev, shmem_type=True):
+        sb_page = self.m.alloc_pfn()
+        sb = self.m.kva(sb_page)
+        self.m.write_u32(sb + 16, dev)
+        self.m.write_u64(sb + 40, self.fs_type if shmem_type else self.other_fs)
+        self.list_init(sb + 1352)
+        self._sbs.append(sb)
+        return sb
+
+    def dentry(self, name, parent=None, hashed=True):
+        d = self.m.kalloc(192)
+        self.m.write_u64(d + 24, parent if parent else d)
+        self.m.write_u64(d + 32 + 8, self.m.kstring(name))
+        if hashed:
+            self.m.write_u64(d + 8 + 8, d + 0x100)
+        return d
+
+    def inode(self, sb, ino, size, mode=S_IFREG, dentry=None, on_sb=True, swapped=0):
+        sii_page = self.m.alloc_pfn()
+        sii = self.m.kva(sii_page)
+        inode = sii + self.vfs_inode
+        m = self.m
+        m.write_u32(inode, mode)
+        m.write_u64(inode + 40, sb)
+        m.write_u64(inode + 48, inode + 376)  # i_mapping = &i_data
+        m.write_u64(inode + 64, ino)
+        m.write_u64(inode + 80, size)
+        m.write_u64(inode + 376, inode)
+        m.write_u64(sii + self.swapped_offset, swapped)
+        if dentry:
+            m.write_u64(inode + 312, dentry + 176)
+            m.write_u64(dentry + 48, inode)
+        if on_sb:
+            self.list_add(sb + 1352, inode + 280)
+        return inode
+
+    def on_swaplist(self, inode):
+        self._swaplist_nodes.append(inode - self.vfs_inode + self.swaplist_offset)
+
+    def set_pages(self, inode, entries, nrpages=0, head_entry=None):
+        """entries: [(index, order, value)] with order < 6, all in index range 0..4095."""
+        m = self.m
+        if head_entry is not None:
+            m.write_u64(inode + 376 + 8 + 8, head_entry)
+            return
+        top = m.kalloc(576)
+        m.write(top, bytes([6]))
+        leaves = {}
+        for index, order, value in entries:
+            chunk = index >> 6
+            if chunk not in leaves:
+                leaf = m.kalloc(576)
+                m.write(leaf, bytes([0]))
+                m.write_u64(top + 40 + 8 * chunk, leaf + 2)
+                leaves[chunk] = leaf
+            slot = index & 63
+            m.write_u64(leaves[chunk] + 40 + 8 * slot, value)
+            for j in range(1, 1 << order):
+                m.write_u64(leaves[chunk] + 40 + 8 * (slot + j), (slot << 2) | 2)
+        m.write_u64(inode + 376 + 8 + 8, top + 2)
+        m.write_u64(inode + 376 + 88, nrpages)
+
+    def finish(self, internal_sb):
+        m = self.m
+        self.list_init(self.super_blocks)
+        for sb in self._sbs:
+            self.list_add(self.super_blocks, sb)
+        self.list_init(self.swaplist)
+        for node in self._swaplist_nodes:
+            self.list_add(self.swaplist, node)
+        vfsmount = m.kalloc(16)
+        m.write_u64(vfsmount + 8, internal_sb)
+        m.write_u64(self.shm_mnt, vfsmount)
+        m.symbols["super_blocks"] = (self.super_blocks, _s("list_head"))
+        m.symbols["shmem_fs_type"] = (self.fs_type, _s("file_system_type"))
+        m.symbols["shmem_swaplist"] = (self.swaplist, _s("list_head"))
+        m.symbols["shm_mnt"] = (self.shm_mnt, _p(_s("vfsmount")))
+        m.extra_types.update(_types(self.layout))
+
+
+def swap(slot, swap_type=0):
+    return xarray.make_swap_entry(swap_type, slot)
+
+
+def build_world(layout="6.8", era="6.8", cached_slot=None):
+    m = synthetic.Machine(synthetic.ERAS[era], phys_pages=1024)
+    z = synthetic.ZramBuilder(m)
+    expected = populate(z)
+    synthetic.add_swap_areas(m, z)
+    w = World(m, layout)
+    sb_shm = w.superblock((0 << 20) | 29)
+    sb_x = w.superblock((0 << 20) | 50)
+    sb_int = w.superblock((0 << 20) | 1)
+    sb_ext4 = w.superblock((254 << 20) | 1, shmem_type=False)
+
+    root_shm = w.dentry("/", hashed=False)
+    root_x = w.dentry("/", hashed=False)
+    w.inode(sb_shm, 1, 0, mode=S_IFDIR, dentry=root_shm)
+
+    resident = m.alloc_pfn()
+    m.write_phys(resident, 0, b"A-PAGE-0" * 512)
+    folio = synthetic.Machine.page_struct(m, resident)
+    a = w.inode(sb_shm, 2, 6 * 4096 + 100, dentry=w.dentry("a.bin", root_shm), swapped=5)
+    w.set_pages(
+        a,
+        [
+            (0, 0, folio),
+            (1, 0, swap(3)),
+            (2, 0, swap(4)),
+            (3, 0, swap(5)),
+            (4, 0, swap(6)),
+            (5, 0, swap(1)),
+        ],
+        nrpages=1,
+    )
+    w.on_swaplist(a)
+
+    b = w.inode(sb_x, 2, 4096, dentry=w.dentry("b.bin", root_x), swapped=1)
+    w.set_pages(b, [], head_entry=swap(2))
+    w.on_swaplist(b)
+
+    big = [m.alloc_pfn() for _ in range(4)]
+    assert big == list(range(big[0], big[0] + 4))
+    for j, pfn in enumerate(big):
+        m.write_phys(pfn, 0, bytes([0x40 + j]) * 4096)
+    memfd = w.inode(sb_int, 7, 6 * 4096, dentry=w.dentry("memfd:evil", hashed=False), swapped=2)
+    w.set_pages(memfd, [(0, 1, swap(1)), (2, 2, m.page_struct(big[0]))], nrpages=4)
+    w.on_swaplist(memfd)
+    w.inode(sb_int, 8, 4096, dentry=w.dentry("SYSV00001234", hashed=False))
+    w.inode(sb_int, 9, 4096, dentry=w.dentry("dev/zero", hashed=False))
+
+    hidden = w.inode(
+        sb_shm,
+        99,
+        2 * 4096,
+        dentry=w.dentry("gone.bin", root_shm, hashed=False),
+        on_sb=False,
+        swapped=2,
+    )
+    w.set_pages(hidden, [(0, 0, swap(9, swap_type=1)), (1, 0, swap(4, swap_type=29))])
+    w.on_swaplist(hidden)
+
+    w.inode(sb_ext4, 2, 4096, dentry=w.dentry("ext4.txt"))
+    if cached_slot is not None:
+        cached = m.alloc_pfn()
+        m.write_phys(cached, 0, b"SWAPCACH" * 512)
+        synthetic.add_swap_cache(m, 0, {cached_slot: cached})
+        # This world's address_space has nrpages (at 88); the swap cache skips empty spaces.
+        spaces = m.symbols["swapper_spaces"][0]
+        space = int.from_bytes(m.phys[m._phys_of(spaces) : m._phys_of(spaces) + 8], "little")
+        m.write_u64(space + 88, 1)
+    w.finish(sb_int)
+    context, layer_name, table = m.build()
+    assert automagic.install(context, layer_name, table, 0) == [0]
+    module = context.module(table, layer_name, offset=0)
+    mounts = {sb_shm: "/dev/shm", sb_x: "/mnt/x"}
+    reader = shmem.ShmemReader(context, module, mounts)
+    names = {"a": a, "b": b, "memfd": memfd, "hidden": hidden}
+    return context, module, reader, expected, names, {"pfns": big, "resident": resident}
+
+
+@pytest.fixture(scope="module", params=[("6.1", "6.1"), ("6.8", "6.8"), ("6.8", "7.x")])
+def world(request):
+    layout, era = request.param
+    return build_world(layout, era)
+
+
+def _by_inode(reader):
+    return {f.inode: f for f in reader.files()}
+
+
+def test_enumerates_shmem_files_with_paths_and_kinds(world):
+    _, _, reader, _, names, _ = world
+    files = _by_inode(reader)
+    by_path = {f.path: f for f in files.values()}
+    assert set(by_path) == {
+        "/dev/shm/a.bin",
+        "/mnt/x/b.bin",
+        "/memfd:evil",
+        "/SYSV00001234",
+        "/dev/zero",
+        "/dev/shm/gone.bin",
+    }
+    a, b = by_path["/dev/shm/a.bin"], by_path["/mnt/x/b.bin"]
+    # Same inode number on two tmpfs mounts: told apart by superblock.
+    assert a.ino == b.ino == 2 and a.superblock != b.superblock
+    assert (a.kind, a.mount_point, a.unlinked, a.npages, a.device) == (
+        shmem.KIND_TMPFS,
+        "/dev/shm",
+        False,
+        7,
+        "0:29",
+    )
+    memfd = by_path["/memfd:evil"]
+    assert (memfd.kind, memfd.unlinked, memfd.mount_point) == (shmem.KIND_MEMFD, True, None)
+    assert by_path["/SYSV00001234"].kind == shmem.KIND_SYSV
+    assert by_path["/dev/zero"].kind == shmem.KIND_SHARED_ANON
+    hidden = by_path["/dev/shm/gone.bin"]
+    assert hidden.inode == names["hidden"] and hidden.unlinked
+    assert {f.inode for f in files.values() if f.on_swaplist} == {
+        names["a"],
+        names["b"],
+        names["memfd"],
+        names["hidden"],
+    }
+    assert a.swapped == 5 and a.nrpages == 1
+
+
+def test_swaplist_offset_in_both_layouts(world):
+    _, _, reader, _, names, _ = world
+    assert reader.swaplist_inodes() == {names["a"], names["b"], names["memfd"], names["hidden"]}
+
+
+def test_pages_of_a_tmpfs_file(world):
+    _, _, reader, expected, names, extra = world
+    a = reader.describe(names["a"])
+    pages = list(reader.pages(a))
+    assert [p.index for p in pages] == [0, 1, 2, 3, 4, 5]  # page 6 is a hole
+    assert pages[0].source == shmem.SOURCE_RESIDENT and pages[0].data == b"A-PAGE-0" * 512
+    assert pages[0].pfn == extra["resident"]
+    assert [(p.swap_type, p.swap_offset) for p in pages[1:]] == [
+        (0, 3),
+        (0, 4),
+        (0, 5),
+        (0, 6),
+        (0, 1),
+    ]
+    assert hashlib.sha256(pages[1].data).hexdigest() == expected[3][1]
+    assert hashlib.sha256(pages[2].data).hexdigest() == expected[4][1]
+    assert pages[3].source == shmem.SOURCE_UNREADABLE and "written back" in pages[3].error
+    assert pages[4].source == shmem.SOURCE_UNREADABLE
+    assert pages[5].source == shmem.SOURCE_ZRAM
+    assert hashlib.sha256(pages[5].data).hexdigest() == expected[1][1]
+
+
+def test_single_entry_at_xa_head(world):
+    _, _, reader, expected, names, _ = world
+    pages = list(reader.pages(reader.describe(names["b"])))
+    assert [(p.index, p.swap_offset) for p in pages] == [(0, 2)]
+    assert hashlib.sha256(pages[0].data).hexdigest() == expected[2][1]
+
+
+def test_multi_index_swap_entry_and_large_folio(world):
+    """An order-1 swap entry covers two consecutive slots; an order-2 folio four struct pages."""
+    _, _, reader, expected, names, extra = world
+    pages = list(reader.pages(reader.describe(names["memfd"])))
+    assert [(p.index, p.order, p.swap_offset) for p in pages[:2]] == [(0, 1, 1), (1, 1, 2)]
+    assert hashlib.sha256(pages[0].data).hexdigest() == expected[1][1]
+    assert hashlib.sha256(pages[1].data).hexdigest() == expected[2][1]
+    folio_pages = pages[2:]
+    assert [(p.index, p.order, p.pfn) for p in folio_pages] == [
+        (2 + j, 2, extra["pfns"][0] + j) for j in range(4)
+    ]
+    assert [p.data[:1] for p in folio_pages] == [bytes([0x40 + j]) for j in range(4)]
+    assert list(reader.swap_entries(reader.describe(names["memfd"]))) == [(0, 0, 1), (1, 0, 2)]
+
+
+def test_disk_swap_and_non_swap_types(world):
+    _, _, reader, _, names, _ = world
+    pages = list(reader.pages(reader.describe(names["hidden"])))
+    assert [p.source for p in pages] == [shmem.SOURCE_DISK, shmem.SOURCE_NOT_SWAP]
+    assert not any(p.readable for p in pages)
+
+
+def test_pages_beyond_i_size_are_not_reported(world):
+    _, _, reader, _, names, _ = world
+    memfd = reader.describe(names["memfd"])
+    memfd.size = 3 * 4096
+    assert [p.index for p in reader.pages(memfd)] == [0, 1, 2]
+
+
+def test_owner_index_from_shmem(world):
+    _, _, reader, _, names, _ = world
+    index = owners.SlotOwnerIndex()
+    index.add_shmem(reader, reader.files())
+    owned = index.owners(0, 1)
+    assert sorted((o.path, o.page_index) for o in owned) == [
+        ("/dev/shm/a.bin", 5),
+        ("/memfd:evil", 0),
+    ]
+    assert sorted((o.path, o.page_index) for o in index.owners(0, 2)) == [
+        ("/memfd:evil", 1),
+        ("/mnt/x/b.bin", 0),
+    ]
+    assert index.owners(1, 9)[0].path == "/dev/shm/gone.bin"
+    assert index.owners(0, 7) == []
+    assert index.stats["shmem files"] == 4
+
+
+def test_member_offset_finds_nested_anonymous_members(world):
+    context, module, _, _, _, _ = world
+    sii = module.get_type("shmem_inode_info")
+    offset = shmem.member_offset(context, sii, "swaplist")
+    assert offset in (SII_61["swaplist"], SII_68["union"] + SII_68["swaplist_in_union"])
+    assert shmem.member_offset(context, sii, "no_such_member") is None
+    assert shmem.member_offset(context, module.get_type("inode"), "i_dentry") == 312
+
+
+def test_kernel_dev():
+    assert shmem.kernel_dev((8 << 20) | 3) == "8:3"
+
+
+def test_swapped_page_in_the_swap_cache():
+    """A shmem page whose slot is empty in zram but held by the swap cache is read from there."""
+    _, _, reader, _, names, _ = build_world("6.8", "6.8", cached_slot=6)
+    pages = list(reader.pages(reader.describe(names["a"])))
+    assert (pages[4].swap_offset, pages[4].source) == (6, shmem.SOURCE_SWAP_CACHE)
+    assert pages[4].data == b"SWAPCACH" * 512 and pages[4].pfn is not None

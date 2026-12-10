@@ -1,0 +1,54 @@
+{
+ "what": "tools/check_truth.py rerun on branch u1-u3 (private cache), compared with the committed results file field by field",
+ "compared_fields": [
+  "pages_total",
+  "pages_verified",
+  "swapped_total",
+  "swapped_verified",
+  "zsmalloc_objects",
+  "spanning_objects",
+  "swap_cache_hits",
+  "results",
+  "by_device",
+  "encodings",
+  "failures"
+ ],
+ "samples": {
+  "A-6.8": {
+   "committed_file": "check_truth_A-6.8.json",
+   "identical": true,
+   "pages_verified": 16384,
+   "pages_total": 16384,
+   "swapped_verified": 12260,
+   "swapped_total": 12260,
+   "swapped_pages_per_second": 2349
+  },
+  "B-7.0.0-43": {
+   "committed_file": "check_truth_B-7.0.0-43.json",
+   "identical": true,
+   "pages_verified": 16384,
+   "pages_total": 16384,
+   "swapped_verified": 12285,
+   "swapped_total": 12285,
+   "swapped_pages_per_second": 2954
+  },
+  "C-6.1": {
+   "committed_file": "check_truth_C-6.1.json",
+   "identical": true,
+   "pages_verified": 16384,
+   "pages_total": 16384,
+   "swapped_verified": 12800,
+   "swapped_total": 12800,
+   "swapped_pages_per_second": 4626
+  },
+  "zram-smoke-6.8": {
+   "committed_file": "check_truth_zram-smoke-6.8.json",
+   "identical": true,
+   "pages_verified": 16384,
+   "pages_total": 16384,
+   "swapped_verified": 9955,
+   "swapped_total": 9955,
+   "swapped_pages_per_second": 1624
+  }
+ }
+}

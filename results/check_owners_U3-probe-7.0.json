@@ -1,0 +1,90 @@
+{
+ "image": "U3-probe-7.0.elf",
+ "slots_seconds": 51.9,
+ "used_slots": 5400,
+ "owner_rows": 5400,
+ "slots_by_first_owner_kind": {
+  "swap header": 1,
+  "process": 2036,
+  "shmem file": 3363
+ },
+ "slots_with_several_owners": 0,
+ "slots_not_owned_by_a_page": [
+  [
+   0,
+   0,
+   "swap header",
+   null,
+   "compressed"
+  ]
+ ],
+ "cgroups_all_slots": {
+  "None": 1,
+  "/system.slice/u3probe.service": 5399
+ },
+ "truth": "probe",
+ "probe_objects": {
+  "memfd": {
+   "truth_swapped": 512,
+   "attributed": 512,
+   "slot_sha256_match": 512,
+   "cgroups": {
+    "/system.slice/u3probe.service": 512
+   }
+  },
+  "elf": {
+   "truth_swapped": 35,
+   "attributed": 35,
+   "slot_sha256_match": 35,
+   "cgroups": {
+    "/system.slice/u3probe.service": 35
+   }
+  },
+  "shm": {
+   "truth_swapped": 256,
+   "attributed": 256,
+   "slot_sha256_match": 256,
+   "cgroups": {
+    "/system.slice/u3probe.service": 256
+   }
+  },
+  "tmpfs": {
+   "truth_swapped": 256,
+   "attributed": 256,
+   "slot_sha256_match": 256,
+   "cgroups": {
+    "/system.slice/u3probe.service": 256
+   }
+  },
+  "memfd_thp": {
+   "truth_swapped": 1024,
+   "attributed": 1024,
+   "slot_sha256_match": 1024,
+   "cgroups": {
+    "/system.slice/u3probe.service": 1024
+   }
+  },
+  "huge": {
+   "truth_swapped": 1024,
+   "attributed": 1024,
+   "slot_sha256_match": 1024,
+   "cgroups": {
+    "/system.slice/u3probe.service": 1024
+   }
+  },
+  "memfd_64k": {
+   "truth_swapped": 256,
+   "attributed": 256,
+   "slot_sha256_match": 256,
+   "cgroups": {
+    "/system.slice/u3probe.service": 256
+   }
+  }
+ },
+ "probe_totals": {
+  "truth_swapped": 3363,
+  "attributed": 3363,
+  "slot_sha256_match": 3363
+ },
+ "probe_slots_attributed": 3363
+}

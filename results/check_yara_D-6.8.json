@@ -1,0 +1,21 @@
+{
+ "image": "D-6.8.elf",
+ "rules": "toy_implant.yar",
+ "yarascan_rows": 3936,
+ "yarascan_process_hits": 3936,
+ "yarascan_other_owner_hits": {},
+ "vmayarascan_hits": 4006,
+ "vmayarascan_hits_on_swapped_pages": 3936,
+ "found_by_both": 3936,
+ "only_vmayarascan_on_swapped_pages": 0,
+ "of_which_may_cross_a_page": 0,
+ "only_yarascan_process_hits": 0,
+ "examples_only_vmayarascan": [],
+ "examples_only_yarascan": [],
+ "seconds": {
+  "zram.YaraScan": 42.5,
+  "VmaYaraScan": 39.9,
+  "zram.Pages": 40.4
+ },
+ "swapped_pages": 8309
+}
