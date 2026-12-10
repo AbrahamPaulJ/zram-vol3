@@ -62,6 +62,41 @@ def build(image: str, manual: bool):
     return context, plugin.config["kernel"]
 
 
+def evidence(proc_layer, device, vaddr, page, slot):
+    """Raw values for one swapped page: PTE, table entry, handle, obj, stored bytes."""
+    import base64
+
+    _, pte = proc_layer.classify(vaddr)
+    item = {
+        "kind": page["kind"],
+        "sha256": page["sha256"],
+        "pte": hex(pte),
+        "swap_type": page["swap_type"],
+        "swap_offset": page["swap_offset"],
+        "flags": hex(slot.flags),
+        "state": slot.state,
+        "algorithm": slot.algorithm,
+    }
+    if slot.state == "same-filled":
+        item["element"] = hex(slot.element)
+    else:
+        stored = device.pool.read(slot.handle, slot.size)
+        item.update(
+            {
+                "handle": hex(slot.handle),
+                "obj": hex(stored.obj),
+                "encoding": stored.encoding,
+                "pfn": hex(stored.pfn),
+                "index": stored.index,
+                "class_size": stored.class_size,
+                "offset": stored.offset,
+                "spans": stored.next_pfn is not None,
+                "stored_b64": base64.b64encode(stored.data).decode(),
+            }
+        )
+    return item
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("image")
@@ -69,6 +104,9 @@ def main() -> None:
     parser.add_argument("truth")
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--json", default=None)
+    parser.add_argument(
+        "--fixture", default=None, help="write raw evidence for a few pages per kind (unit tests)"
+    )
     parser.add_argument("-v", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO if args.v else logging.WARNING)
@@ -106,6 +144,8 @@ def main() -> None:
     if not isinstance(proc_layer, zram_layers.LinuxZramIntel32e):
         sys.exit("process layer is not LinuxZramIntel32e: zram layers were not installed")
 
+    fixture = []
+    per_kind = collections.Counter()
     results = collections.defaultdict(collections.Counter)
     slot_states = collections.Counter()
     failures = []
@@ -125,7 +165,11 @@ def main() -> None:
                 failures.append((page["i"], kind, f"entry {entry} != {expected}"))
                 continue
             swap_layer = context.layers[proc_layer.swap_layer_for(entry[0])]
-            slot_states[(kind, swap_layer.device.slot(entry[1]).state)] += 1
+            slot = swap_layer.device.slot(entry[1])
+            slot_states[(kind, slot.state)] += 1
+            if args.fixture and per_kind[kind] < 3:
+                per_kind[kind] += 1
+                fixture.append(evidence(proc_layer, swap_layer.device, vaddr, page, slot))
         t0 = time.perf_counter()
         try:
             data = proc_layer.read(vaddr, 4096)
@@ -161,6 +205,9 @@ def main() -> None:
         )
     for failure in failures[:20]:
         print("FAIL", failure)
+    if args.fixture:
+        with open(args.fixture, "w") as handle:
+            json.dump({"source": os.path.basename(args.image), "pages": fixture}, handle, indent=1)
     if args.json:
         with open(args.json, "w") as handle:
             json.dump(
