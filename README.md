@@ -14,32 +14,112 @@ zram on zsmalloc, Volatility 3, a layer transparent to every plugin across three
 current compressors, tmpfs, `/dev/shm` and memfd recovery, and an owner for every slot ("Prior
 work" below).
 
-Status (2026-12-11), on real memory images of three kernel lines, **6.1, 6.8 and 7.0**:
+Results (2026-12-11), on real memory images of kernels **6.1, 6.8, 7.0** and **6.19** (stock
+Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
 
-- **Process pages**: all **37,345 of 37,345** swapped marker pages decode to the bytes the process
-  wrote, on LZO-RLE, LZ4 and Zstandard devices.
-- **tmpfs, `/dev/shm` and memfd files**: all **9,579 of 9,579** pages of 19 staged files rebuilt
-  with their fill-time SHA-256, **7,971** of them from zram; stock Volatility recovers **0** of
-  those swapped pages and lists **0 of 10** memfds.
-- **Slot owners**: **45,316 of 45,316** swapped truth pages attributed to the right process and
-  address (or file and page), on six images.
-- **Stock Fedora 44** (Cloud image, kernel 6.19, zram as Fedora ships it): a memfd-launched ELF
-  (PUMAKIT style), a deleted `/dev/shm` ELF (BPFDoor style) and a tmpfs config blob, **490 pages**
-  all in zram, are rebuilt with SHA-256 equal to the staged files; stock Volatility gets **0** of
-  those pages right (`results/fileless_F-fedora44.json`).
+| What the investigator asks | Stock | With this entry | Ground truth (guest) |
+|---|---|---|---|
+| Attacker's bash history (sample D, Ubuntu's default zram configuration) | 0 of 14 commands | **14 of 14**, with timestamps | 14 typed |
+| YARA rule on an idle implant (D) | 70 hits | **4,006** | 4,006 |
+| `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
+| Fileless payloads on stock Fedora 44 (sample F, Cloud image, zram as Fedora ships it): memfd-launched ELF (PUMAKIT style), deleted `/dev/shm` ELF (BPFDoor style), tmpfs blob; pages equal to the staged files | 0 of 490; memfd not listed | **490 of 490**, file SHA-256 equal | 490 staged, all in zram |
+| memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 (19 staged files) | 0 of 10 memfds listed, 0 swapped pages | **9,579 of 9,579** pages, 7,971 from zram | fill-time SHA-256 |
+| Swapped process pages on three kernels (LZO-RLE, LZ4, Zstandard) | unreadable | **37,345 of 37,345** | fill-time SHA-256 and pagemap |
+| Owner of each swapped page, six images | not available | **45,316 of 45,316** | marker PID and address, file and index |
+| Side effects on an image without zram (37 stock plugins) | | 37 of 37 identical | |
 
 Reach: swap on zram is on by default on Fedora (since Fedora 33), ChromeOS, Pop!_OS, Bazzite,
 CachyOS and, since its Debian 13 based release, Raspberry Pi OS; Amazon Linux 2023 turns it on for
 EC2 instances with less than 800 MB of RAM, and Android uses zram as its swap mechanism (sources in
-the paper, "Where zram is deployed"). Servers mostly do not use it: Ubuntu leaves it off, and so
-does Amazon Linux 2023 above 800 MB. Where it is on, every existing Volatility 3 Linux plugin reads
-through the layer with no extra step: add `-p zram-vol3/plugins` (x86-64 images today).
+the paper, "Where zram is deployed"). Servers mostly do not use it (Ubuntu, Debian, Amazon Linux
+2023 above 800 MB), with one exception that matters: the stock Fedora Cloud image ships with it on
+(sample F). Where it is on, every existing Volatility 3 Linux plugin reads through the layer with
+no extra step: add `-p zram-vol3/plugins` (x86-64 images today).
 
-The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)). Every number below
-comes from a file in `results/`, produced by the scripts in `tools/` (see "Reproducing the
-numbers"). `tools/check_claims.py` fails if a number in this README appears nowhere in those files
-(or in its allow list of definitions); it does not check that the number comes from the field the
-sentence names.
+The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)); its last section
+says why this entry should win. Every number below comes from a file in `results/` (see
+"Reproducing the numbers").
+
+## Quick start (sample D)
+
+```
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Devices
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.bash.Bash --pid 1436
+vol -p zram-vol3/plugins -s S -f D-6.8.elf --zram-disable linux.bash.Bash --pid 1436   # the stock view
+vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700
+```
+
+Setup (`pip install`, the sample files and the symbol folder `S`) is under "Install" and "Samples
+and symbols" below. `--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
+time is Volatility loading the symbol file (timings in the next section).
+
+## Before / after on a realistic image (sample D)
+
+Ubuntu's own `systemd-zram-generator` defaults (zram0, lzo-rle, swappiness 60), an SSH attacker
+session (bash PID 1436), a toy implant holding a fake C2 URL and key (python3 PID 1462), redis with a
+planted credential (PID 700), then memory pressure from `stress-ng`. Same commands, same Volatility;
+"before" adds `--zram-disable`. Source: `results/before_after.json` (release) and
+`results/before_after_develop.json` (develop, same counts).
+
+| Question | Before | With the layer | Ground truth (guest) |
+|---|---|---|---|
+| `linux.bash.Bash --pid 1436`: typed commands recovered | 0 of 14 | **14 of 14**, with times, plus 1 row that is not a command (below) | 14 |
+| `linux.vmayarascan` (toy rule) on the implant: hits | 70 | **4,006** | 4,006 in the process (70 on resident pages) |
+| `linux.proc.Maps --dump` on the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
+| `linux.zram.Coverage`: swapped pages recovered (bash / implant / redis) | | **427 / 1,305 / 329**, all of them | 427 / 1,305 / 329 swapped |
+| `linux.zram.Devices` against the guest's `mm_stat` | | same-filled 378, huge 9, compressed 9,931,842 bytes, pool 2,920 pages: all equal | |
+| `linux.psaux`, `linux.envars` for the three PIDs | | identical output | |
+
+The extra bash row, command `part))` with the same timestamp as `uname -a`, is real heap data, not a
+decoding error: `tools/bash_rows.py` shows its two pointers lead to the tail of a bash-completion
+glob pattern (`...@(crdownload|part))`) and to `uname -a`'s own timestamp string, so the stock
+plugin's heuristic (any pointer to a string followed by a pointer to `#` plus digits) accepts it.
+The same tool checks the layer against the guest for that process: swap entry decoded from every
+PTE equals the guest's pagemap for 427 of 427 swapped pages, and all 21 planted strings the guest
+found in `/proc/1436/mem` are read back at the same addresses. With the heap swapped out, stock
+Volatility shows none of this.
+
+Timings (`results/timings.tsv`): wall time of the whole `vol` run, WSL 2 with 8 cores, two
+interleaved runs each, same cache. "Earlier" is this layer before the speed fix (commit `c66d276`);
+every variant printed the same rows.
+
+| Plugin | Stock | With the layer | Earlier version of the layer |
+|---|---|---|---|
+| `linux.bash.Bash --pid 1436` | 16.7 / 16.4 s | 20.7 / 19.8 s | 20.8 / 20.3 s |
+| `linux.vmayarascan --pid 1462` | 18.4 / 16.5 s | 19.6 / 19.4 s | 35.4 / 32.1 s |
+| `linux.pslist` (reads no swapped page) | 16.2 / 15.6 s | 17.4 / 17.3 s | 16.3 / 16.4 s |
+| `linux.zram.Coverage --pid 1396` on sample A | | 20.3 / 19.7 s | 55.2 / 53.8 s |
+
+With the layer, bash also has work stock does not: it parses the 15 recovered entries from heap pages
+that stock reads as missing. About 1 s is fixed cost: finding the swap areas and then making
+Volatility forget the types it resolved for that (see "No side effects" below).
+
+Memory use (`results/peak_memory_D-6.8.json`, `tools/peak_memory.py`): `linux.vmayarascan` over
+every process of sample D peaks at **843 MiB resident with the layer, 1,041 MiB with stock
+Volatility** (WSL 2, highest of 3 runs each; 36.2 s and 29.7 s median). Most of it is Volatility's
+own: the kernel's ISF is loaded twice, and its `read` cache keeps the last 512 results whatever
+their size, so whole-VMA reads piled up there. The layer's reads above 64 KiB now go to one
+64 MiB cache instead (before that change: 1,052 MiB, 36.7 s, same rows), and its own caches are
+bounded (16 MiB of decompressed pages per zram device).
+
+## No side effects
+
+With the layer installed, the only pages that change are those behind a zram swap entry.
+`tools/side_effects.py` runs 37 stock Linux plugins with and without `--zram-disable` and compares
+every output line (`results/side_effects.json`):
+
+| Image | Identical | Differ | What differs |
+|---|---|---|---|
+| a 6.8 image without zram | 37 of 37 | 0 | |
+| sample D | 33 of 37 | 4 | lines added, none lost: `linux.bash.Bash` +15 rows (the recovered history); `linux.envars.Envars` +7 lines, the environment of `(sd-pam)` (PID 869), whose stack page is in zram; `linux.library_list.LibraryList` 78 lines stock, 313 with the layer. `linux.malware.malfind.Malfind` lists the same regions; 4 hexdump lines that stock shows as zeros now show the page's bytes |
+
+- The kernel layer keeps the class the framework chose: QEMU dumps get a plain `Intel32e` from the
+  VMCOREINFO stacker, so the layer becomes `ZramIntel32e`; banner-stacked dumps get
+  `LinuxZramIntel32e`. PROT_NONE pages and the physical address mask behave as in stock Volatility.
+- Reading `swap_info[]` makes Volatility resolve a large part of the kernel's types, and it keeps
+  resolved types for good. Plugins that attach their own classes later (`linux.ip` does, for
+  `net_device`) would then get plain structures, so the automagic makes the symbol space forget
+  them again.
 
 ## Fileless payloads: tmpfs, `/dev/shm` and memfd pages in zram
 
@@ -118,17 +198,11 @@ YARA over every slot of sample D (`tools/check_yara.py`, `results/check_yara_D-6
 resident pages, which YaraScan does not scan. It scans slots, not processes, so a hit whose owner
 cannot be named is still reported (owner `unattributed`).
 
-## Deployment and scope
+## Scope
 
-zram is the default swap on several systems, so a memory image of them can hold idle processes'
-pages compressed in RAM: Fedora has used swap on zram by default since Fedora 33; ChromeOS and
-Android use zram as their swap mechanism; Pop!_OS, Bazzite, CachyOS and Raspberry Pi OS (since
-its Debian 13 based release) enable it by default, as does Amazon Linux 2023 on EC2 instances
-under 800 MB of RAM; and systemd's
-`zram-generator` makes it a one-file setup anywhere else (sources in `docs/paper.md`, "Where zram is
-deployed"). Ubuntu and Debian do not enable it by default but package it. Servers rarely use zram;
-on an image without zram every plugin's output is unchanged ("No side effects" below). The case it is built for is a desktop, laptop, developer VM or Chromebook-class
-machine with an idle shell, agent or implant whose pages were reclaimed before acquisition.
+Where zram is deployed is in the first section ("Reach"). On an image without zram every
+plugin's output is unchanged ("No side effects" above). The case this is built for is a machine
+with an idle shell, agent or implant whose pages were reclaimed before acquisition.
 
 Out of scope, with reasons:
 
@@ -198,18 +272,6 @@ To build an ISF for your own image:
 `dwarf2json linux --elf vmlinux --elf-types zram.ko --system-map System.map | xz > symbols/linux/NAME.json.xz`.
 If the ISF has no zram types, Volatility runs as usual and logs that command.
 
-## Quick start (sample D)
-
-```
-vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Devices
-vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.bash.Bash --pid 1436
-vol -p zram-vol3/plugins -s S -f D-6.8.elf --zram-disable linux.bash.Bash --pid 1436   # the stock view
-vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700
-```
-
-`--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
-time is Volatility loading the symbol file (timings below).
-
 ## Real images: every marker page checked (samples A, B, C)
 
 Each lab image has three zram swap devices at equal priority (lzo-rle, lz4, zstd) and a marker
@@ -244,74 +306,6 @@ The first runs on B and C failed, and the fixes are what made them pass: dwarf2j
 by hand up to `nr_swapfiles`); `inuse_pages` is an `atomic64_t` on 7.0; the kernel version now
 comes from the ISF's own banner; and 7.0's swap cache is the swap table, not `swapper_spaces`.
 Details: paper, "Version-specific findings".
-
-## Before / after on a realistic image (sample D)
-
-Ubuntu's own `systemd-zram-generator` defaults (zram0, lzo-rle, swappiness 60), an SSH attacker
-session (bash PID 1436), a toy implant holding a fake C2 URL and key (python3 PID 1462), redis with a
-planted credential (PID 700), then memory pressure from `stress-ng`. Same commands, same Volatility;
-"before" adds `--zram-disable`. Source: `results/before_after.json` (release) and
-`results/before_after_develop.json` (develop, same counts).
-
-| Question | Before | With the layer | Ground truth (guest) |
-|---|---|---|---|
-| `linux.bash.Bash --pid 1436`: typed commands recovered | 0 of 14 | **14 of 14**, with times, plus 1 row that is not a command (below) | 14 |
-| `linux.vmayarascan` (toy rule) on the implant: hits | 70 | **4,006** | 4,006 in the process (70 on resident pages) |
-| `linux.proc.Maps --dump` on the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
-| `linux.zram.Coverage`: swapped pages recovered (bash / implant / redis) | | **427 / 1,305 / 329**, all of them | 427 / 1,305 / 329 swapped |
-| `linux.zram.Devices` against the guest's `mm_stat` | | same-filled 378, huge 9, compressed 9,931,842 bytes, pool 2,920 pages: all equal | |
-| `linux.psaux`, `linux.envars` for the three PIDs | | identical output | |
-
-The extra bash row, command `part))` with the same timestamp as `uname -a`, is real heap data, not a
-decoding error: `tools/bash_rows.py` shows its two pointers lead to the tail of a bash-completion
-glob pattern (`...@(crdownload|part))`) and to `uname -a`'s own timestamp string, so the stock
-plugin's heuristic (any pointer to a string followed by a pointer to `#` plus digits) accepts it.
-The same tool checks the layer against the guest for that process: swap entry decoded from every
-PTE equals the guest's pagemap for 427 of 427 swapped pages, and all 21 planted strings the guest
-found in `/proc/1436/mem` are read back at the same addresses. With the heap swapped out, stock
-Volatility shows none of this.
-
-Timings (`results/timings.tsv`): wall time of the whole `vol` run, WSL 2 with 8 cores, two
-interleaved runs each, same cache. "Earlier" is this layer before the speed fix (commit `c66d276`);
-every variant printed the same rows.
-
-| Plugin | Stock | With the layer | Earlier version of the layer |
-|---|---|---|---|
-| `linux.bash.Bash --pid 1436` | 16.7 / 16.4 s | 20.7 / 19.8 s | 20.8 / 20.3 s |
-| `linux.vmayarascan --pid 1462` | 18.4 / 16.5 s | 19.6 / 19.4 s | 35.4 / 32.1 s |
-| `linux.pslist` (reads no swapped page) | 16.2 / 15.6 s | 17.4 / 17.3 s | 16.3 / 16.4 s |
-| `linux.zram.Coverage --pid 1396` on sample A | | 20.3 / 19.7 s | 55.2 / 53.8 s |
-
-With the layer, bash also has work stock does not: it parses the 15 recovered entries from heap pages
-that stock reads as missing. About 1 s is fixed cost: finding the swap areas and then making
-Volatility forget the types it resolved for that (see "No side effects").
-
-Memory use (`results/peak_memory_D-6.8.json`, `tools/peak_memory.py`): `linux.vmayarascan` over
-every process of sample D peaks at **843 MiB resident with the layer, 1,041 MiB with stock
-Volatility** (WSL 2, highest of 3 runs each; 36.2 s and 29.7 s median). Most of it is Volatility's
-own: the kernel's ISF is loaded twice, and its `read` cache keeps the last 512 results whatever
-their size, so whole-VMA reads piled up there. The layer's reads above 64 KiB now go to one
-64 MiB cache instead (before that change: 1,052 MiB, 36.7 s, same rows), and its own caches are
-bounded (16 MiB of decompressed pages per zram device).
-
-## No side effects
-
-With the layer installed, the only pages that change are those behind a zram swap entry.
-`tools/side_effects.py` runs 37 stock Linux plugins with and without `--zram-disable` and compares
-every output line (`results/side_effects.json`):
-
-| Image | Identical | Differ | What differs |
-|---|---|---|---|
-| a 6.8 image without zram | 37 of 37 | 0 | |
-| sample D | 33 of 37 | 4 | lines added, none lost: `linux.bash.Bash` +15 rows (the recovered history); `linux.envars.Envars` +7 lines, the environment of `(sd-pam)` (PID 869), whose stack page is in zram; `linux.library_list.LibraryList` 78 lines stock, 313 with the layer. `linux.malware.malfind.Malfind` lists the same regions; 4 hexdump lines that stock shows as zeros now show the page's bytes |
-
-- The kernel layer keeps the class the framework chose: QEMU dumps get a plain `Intel32e` from the
-  VMCOREINFO stacker, so the layer becomes `ZramIntel32e`; banner-stacked dumps get
-  `LinuxZramIntel32e`. PROT_NONE pages and the physical address mask behave as in stock Volatility.
-- Reading `swap_info[]` makes Volatility resolve a large part of the kernel's types, and it keeps
-  resolved types for good. Plugins that attach their own classes later (`linux.ip` does, for
-  `net_device`) would then get plain structures, so the automagic makes the symbol space forget
-  them again.
 
 ## How a swapped page is read
 
@@ -382,6 +376,10 @@ every output line (`results/side_effects.json`):
 
 ## Reproducing the numbers
 
+`tools/check_claims.py` fails if a number in this README appears nowhere in the files of
+`results/` (or in its allow list of definitions); it does not check that the number comes from
+the field the sentence names.
+
 All in WSL / Linux, from the repository root, with the venv of "Install" active (`../venv`).
 `S` = symbol directory of the sample's kernel (`S/68` for A and D), `T` = directory holding the
 truth folders, both as unpacked by `docs/samples.md`; give the images, `S` and `T` with their real
@@ -435,6 +433,19 @@ layouts, the cgroup id maps, the process owner index and the plugins' requiremen
 `ZramUtilities` (8).
 `ruff check` and `ruff format --check` are clean under upstream volatility3's settings (line
 length 88, its lint set plus import order, bugbear and no prints).
+
+## Why it should win
+
+- **Analysis curve**: a page swapped to zram was lost to Volatility 3 and every plugin hid the
+  loss. With this entry the attacker's shell history goes from 0 to 14 of 14 commands, a YARA rule
+  from 70 to 4,006 hits, and a payload staged in a memfd from unlisted to rebuilt hash-equal.
+- **Core capability, not one more plugin**: every existing and future Linux plugin reads the
+  recovered pages, with no framework patch; and the shmem reader and slot owners find evidence
+  that is on no disk and in no page table.
+- **Checked, not asserted**: every result is scored against ground truth recorded inside the
+  guest, and every number here traces to `results/`. The full argument is the last section of
+  [`docs/paper.md`](docs/paper.md), "Why this entry should win"; it builds on Richard and Case
+  (below).
 
 ## Prior work
 

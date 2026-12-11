@@ -196,7 +196,7 @@ pages) is in zram: 34,649 slots in use in the image, 0 unattributed by our plugi
 (`results/fileless_F-fedora44.json`):
 
 - Stock Volatility 3 sees the processes (`pslist`: 2483 `memfd:zfl-tgt`, 2513 `zfl-b`) and names the mappings, but
-  recovers nothing: `proc.Maps --dump` 0 of 180 exe pages and 0 of 768 buffer pages equal the fill-time content,
+  recovers nothing: `proc.Maps --dump` 0 of the 181 pages of either ELF and 0 of 768 buffer pages equal the fill-time content,
   `VmaYaraScan` 0 hits, `pagecache.Files` does not list the memfd at all, lists the unlinked `/dev/shm/zfl-b` and the
   blob with 0 cached pages, and `InodePages --find` on the blob returns a 0-byte file.
 - With the plugins: `linux.zram.ShmemFiles --dump` lists the memfd (Unlinked, Size 739,256, Holder PID 2483), the
