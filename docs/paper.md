@@ -909,10 +909,12 @@ taken once from the ISF, with caches, and decoded pages are kept in an LRU. Meas
 
 End to end, through the process layer that Volatility builds and including the page-table walk,
 `tools/check_truth.py` reads swapped pages cold at 2,560 pages per second on sample A, 1,971 on B
-and 4,393 on C in the latest run (`results/check_truth_*.json`). These figures are indicative
+and 4,393 on C in the latest run (`results/check_truth_A-6.8.json`, `check_truth_B-7.0.0-43.json`,
+`check_truth_C-6.1.json`). These figures are indicative
 only: they depend on what the host has cached, and the same reader measured between 2,130 and
-3,800 pages per second on A in other runs (`results/check_truth_A.json`,
-`results/perf_review_fixes.json`). For comparison, Richard and Case measured
+3,800 pages per second on A in other runs (2,130 in the earlier run
+`results/check_truth_A.json`; 3,800 in `results/perf_review_fixes.json`, which also holds 2,607, 3,406
+and 3,673). For comparison, Richard and Case measured
 390 pure-Python WKdm operations (one compression plus one decompression of a 4 KiB page) per second
 in 2014 [RC14]; the figures are not directly comparable.
 
@@ -1264,12 +1266,12 @@ slot's SHA-256 equals the fill-time hash and that its cgroup is the unit the wor
 
 | Image | Swapped truth pages with the right owner | Slot SHA-256 = fill time | cgroup | Used slots by owner kind | `Slots` time |
 |---|---|---|---|---|---|
-| A (6.8) | **12,260 / 12,260** (PID 1396) | 12,260 | `/system.slice/zmarker.service` | process 14,848, swap header 3 | 54.5 s |
-| B (7.0) | **12,285 / 12,285** (PID 1411) | 12,285 | same | process 14,863, swap header 3 | 61.5 s |
-| C (6.1) | **12,800 / 12,800** (PID 633) | 12,800 | same | process 15,280, swap header 3 | 38.6 s |
-| U3 probe 6.1 | **2,048 / 2,048** (file, index) | 2,048 | `/system.slice/u3probe.service` | shmem file 2,048, process 3,490, swap header 1, unattributed 1 | 27.7 s |
-| U3 probe 6.8 | **2,560 / 2,560** | 2,560 | same | shmem file 2,560, process 512, swap header 1 | 50.0 s |
-| U3 probe 7.0 | **3,363 / 3,363** | 3,363 | same | shmem file 3,363, process 2,036, swap header 1 | 51.9 s |
+| A (6.8) | **12,260 / 12,260** (PID 1396) | 12,260 | `/system.slice/zmarker.service` | process 14,848, swap header 3 | 50.5 s |
+| B (7.0) | **12,285 / 12,285** (PID 1411) | 12,285 | same | process 14,863, swap header 3 | 51.6 s |
+| C (6.1) | **12,800 / 12,800** (PID 633) | 12,800 | same | process 15,280, swap header 3 | 30.7 s |
+| U3 probe 6.1 | **2,048 / 2,048** (file, index) | 2,048 | `/system.slice/u3probe.service` | shmem file 2,048, process 3,490, swap header 1, unattributed 1 | 26.9 s |
+| U3 probe 6.8 | **2,560 / 2,560** | 2,560 | same | shmem file 2,560, process 512, swap header 1 | 40.1 s |
+| U3 probe 7.0 | **3,363 / 3,363** | 3,363 | same | shmem file 3,363, process 2,036, swap header 1 | 41.4 s |
 | **Total** | **45,316 / 45,316** | 45,316 | | 59,012 of 59,013 used slots owned | |
 
 Every used slot on the six images has an owner but one: slot 65,954 on the 6.1 probe, charged to
@@ -1288,8 +1290,8 @@ whether their page is swapped (from `linux.zram.Pages`) (`results/check_yara_D-6
 | `linux.zram.YaraScan` (every slot) | 3,936, every one with its process owner | 3,936 | **3,936** | **0** |
 | stock `VmaYaraScan` with the layer | 4,006 | 3,936 | | 70 on resident pages, which YaraScan does not scan |
 
-No hit crossed a page boundary, so the per-slot scan lost nothing here. The three runs took 42.5 s
-(YaraScan, including the owner index), 39.9 s (VmaYaraScan) and 40.4 s (`zram.Pages`).
+No hit crossed a page boundary, so the per-slot scan lost nothing here. The three runs took 46.1 s
+(YaraScan, including the owner index), 39.4 s (VmaYaraScan) and 32.7 s (`zram.Pages`).
 
 **Regression.** `tools/check_truth.py` rerun on A, B, C and an earlier 6.8 test image with the shmem and
 owner code merged equals the earlier results in every compared field
@@ -1756,7 +1758,7 @@ assistance carry a `Co-Authored-By` trailer.
 
 All paths are in the repository; `results/` files are written by the scripts in `tools/`.
 
-- Abstract, 6.3, conclusion: `results/check_truth_A.json`, `check_truth_B-7.0.0-43.json`,
+- Abstract, 6.3, conclusion: `results/check_truth_A-6.8.json`, `check_truth_B-7.0.0-43.json`,
   `check_truth_C-6.1.json` (and the `.txt` files with the per-kind rows); the totals (37,345 swapped
   pages, 49,152 marker pages, 28,009 objects) in `results/real_images.json` (`tools/real_images.py`).
 - 6.2 samples, sizes, SHA-256, sample D workload and per-process truth: `docs/samples.md`, the truth
@@ -1769,7 +1771,7 @@ All paths are in the repository; `results/` files are written by the scripts in 
 - 6.5: `results/before_after.json`, `before_after_develop.json`, `bash_rows_D.json`,
   `side_effects.json`.
 - 5.4 and 6.6: `results/bench_codecs.json`, `timings.tsv`, `check_truth_*.json` (the latest run;
-  `check_truth_A.json` is an earlier run on A), `perf_review_fixes.json` and
+  `check_truth_A.json` is an earlier run on A, 2,130 pages per second), `perf_review_fixes.json` and
   `timings_review_fixes.tsv` (the code before and after the review fixes, interleaved on one
   machine). Ratios are means of the two runs.
 - 5.3 vectors, 6.7 tests and eras: `results/repo_facts.json`.
