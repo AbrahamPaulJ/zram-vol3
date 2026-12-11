@@ -1,0 +1,47 @@
+{
+ "image": "J-5.15.elf",
+ "slots_seconds": 43.2,
+ "used_slots": 14723,
+ "owner_rows": 14723,
+ "slots_by_first_owner_kind": {
+  "swap header": 3,
+  "process": 14720
+ },
+ "slots_with_several_owners": 0,
+ "slots_not_owned_by_a_page": [
+  [
+   0,
+   0,
+   "swap header",
+   null,
+   "compressed"
+  ],
+  [
+   1,
+   0,
+   "swap header",
+   null,
+   "compressed"
+  ],
+  [
+   2,
+   0,
+   "swap header",
+   null,
+   "compressed"
+  ]
+ ],
+ "cgroups_all_slots": {
+  "None": 3,
+  "/system.slice/zmarker.service": 14720
+ },
+ "truth": "marker",
+ "pid": 1297,
+ "marker_swapped_pages": 12103,
+ "marker_owner_pid_and_address": 12103,
+ "marker_slot_sha256_match": 12103,
+ "marker_cgroups": {
+  "/system.slice/zmarker.service": 12103
+ },
+ "failures": []
+}

@@ -1,0 +1,82 @@
+{
+ "image": "J-5.15.elf",
+ "pid": 1297,
+ "pages_total": 16384,
+ "pages_verified": 16384,
+ "swapped_total": 12103,
+ "swapped_verified": 12103,
+ "zsmalloc_objects": 9077,
+ "spanning_objects": 93,
+ "swap_cache_hits": 0,
+ "setup_seconds": 139.8,
+ "swapped_read_seconds": 2.8,
+ "kernel_layer_class": "ZramIntel32e",
+ "process_layer_class": "ZramIntel32e",
+ "results": {
+  "text/swapped": {
+   "total": 3026,
+   "verified": 3026
+  },
+  "random/swapped": {
+   "total": 3026,
+   "verified": 3026
+  },
+  "same/swapped": {
+   "total": 3026,
+   "verified": 3026
+  },
+  "halfz/swapped": {
+   "total": 3025,
+   "verified": 3025
+  },
+  "halfz/present": {
+   "total": 1071,
+   "verified": 1071
+  },
+  "text/present": {
+   "total": 1070,
+   "verified": 1070
+  },
+  "random/present": {
+   "total": 1070,
+   "verified": 1070
+  },
+  "same/present": {
+   "total": 1070,
+   "verified": 1070
+  }
+ },
+ "slot_states": {
+  "text/compressed": 3026,
+  "random/huge": 3026,
+  "same/same-filled": 3026,
+  "halfz/compressed": 3025
+ },
+ "encodings": {
+  "V1": 9077
+ },
+ "encodings_index_above_0": {
+  "V1": 5929
+ },
+ "spanning": {
+  "halfz": 49,
+  "text": 44
+ },
+ "in_swap_cache": {},
+ "by_device": {
+  "type 0 (lzo-rle)": {
+   "total": 4032,
+   "verified": 4032
+  },
+  "type 1 (lz4)": {
+   "total": 4074,
+   "verified": 4074
+  },
+  "type 2 (zstd)": {
+   "total": 3997,
+   "verified": 3997
+  }
+ },
+ "failures": [],
+ "swapped_pages_per_second": 4360
+}

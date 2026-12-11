@@ -1,0 +1,22 @@
+kernel layer layer_name: ZramIntel32e
+process layer layer_name_Process1297: ZramIntel32e
+setup (automagic, symbols): 139.8 s
+kind/state          total verified other
+halfz/present        1071     1071 
+halfz/swapped        3025     3025 
+random/present       1070     1070 
+random/swapped       3026     3026 
+same/present         1070     1070 
+same/swapped         3026     3026 
+text/present         1070     1070 
+text/swapped         3026     3026 
+all pages: 16384/16384 verified
+zram slot state per kind: {('text', 'compressed'): 3026, ('random', 'huge'): 3026, ('same', 'same-filled'): 3026, ('halfz', 'compressed'): 3025}
+zsmalloc obj encodings matched: {'V1': 9077}
+  of them with object index > 0: {'V1': 5929}
+objects spanning two pages, per kind: {'halfz': 49, 'text': 44}
+swapped pages found in the swap cache, per kind: {}
+swapped pages on type 0 (lzo-rle): 4032/4032 verified
+swapped pages on type 1 (lz4): 4074/4074 verified
+swapped pages on type 2 (zstd): 3997/3997 verified
+swapped page reads: 12103 in 2.8 s = 4360 pages/s (includes the page walk)
