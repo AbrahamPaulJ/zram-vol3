@@ -1167,7 +1167,7 @@ them, 19.6 and 19.4 s, and 20.3 and 19.7 s, with identical output. Runs with Vol
 
 ### 6.7 Tests without images
 
-The unit suite has 784 tests, which pass in 10.8 s (`results/repo_facts.json`, fields
+The unit suite has 789 tests, which pass in 10.8 s (`results/repo_facts.json`, fields
 `tests_passed` and `tests_seconds`, written by `tools/repo_facts.py`; WSL 2, Python 3.12.3,
 Volatility 3 2.28.2); `ruff check` and `ruff format --check` are clean. The unit tests run
 without a memory image: swap

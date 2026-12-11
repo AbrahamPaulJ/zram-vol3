@@ -152,6 +152,65 @@ def test_swap_layer_direct_reads():
     assert swap.page(1) is swap.page(1)  # second read comes from the cache
 
 
+def test_byte_limited_cache():
+    cache = layers.ByteLimitedCache(10)
+    cache.put("a", b"aaaa")
+    cache.put("b", b"bbbb")
+    assert cache.get("a") == b"aaaa"  # "a" is now the most recently used
+    cache.put("c", b"cccc")  # 12 bytes: the least recently used ("b") goes
+    assert cache.get("b") is None
+    assert (cache.get("a"), cache.get("c"), cache.bytes, len(cache)) == (
+        b"aaaa",
+        b"cccc",
+        8,
+        2,
+    )
+    cache.put("a", b"aa")  # replacing a key counts only the new value
+    assert cache.bytes == 6
+    # longer than the whole budget: not kept, nothing evicted
+    cache.put("big", b"x" * 11)
+    assert cache.get("big") is None and len(cache) == 2
+    cache.clear()
+    assert (len(cache), cache.bytes) == (0, 0)
+
+
+def test_swap_layer_caches_are_bounded(monkeypatch):
+    context, layer_name, table, _, _, _ = build("6.8")
+    automagic.install(context, layer_name, table, 0)
+    swap = context.layers[context.layers[layer_name].swap_layer_for(0)]
+    swap._cache_pages = 2
+    monkeypatch.setattr(layers, "_LOOKUP_CACHE_ENTRIES", 2)
+    pages = [swap.page(slot) for slot in (1, 2, 3, 4)]
+    assert len(swap._cache) == 2 and list(swap._cache) == [3, 4]
+    assert len(swap._swap_cache_pfns) <= 2
+    # same bytes after eviction
+    assert [swap.page(slot) for slot in (1, 2, 3, 4)] == pages
+
+
+def test_large_reads_use_a_byte_bounded_cache(installed, monkeypatch):
+    """Reads above LARGE_READ_BYTES go to one shared LRU with a byte budget, same bytes as before."""
+    context, layer_name, pml4, _, _ = installed
+    proc = process_layer(context, layer_name, pml4)
+    span = 9 * 4096
+    expected = b"".join(
+        proc.read(BASE + i, 4096, pad=True) for i in range(0, span, 4096)
+    )
+    budget = layers.ByteLimitedCache(2 * span)
+    monkeypatch.setattr(layers, "LARGE_READ_BYTES", 4096)
+    monkeypatch.setattr(layers, "LARGE_READS", budget)
+    first = proc.read(BASE, span, pad=True)
+    assert first == expected
+    assert proc.read(BASE, span, pad=True) is first  # served from the bounded cache
+    for start in range(1, 6):  # five more distinct large reads: the budget holds two
+        assert proc.read(BASE + start, span - start, pad=True) == expected[start:]
+        assert budget.bytes <= budget.max_bytes
+    assert len(budget) == 2
+    # small reads keep the framework's cache
+    assert proc.read(BASE, 16) == expected[:16]
+    with pytest.raises(exceptions.InvalidAddressException):
+        proc.read(BASE, span)  # without pad the written-back page still fails
+
+
 def test_discovery():
     context, layer_name, table, _, _, z = build("6.8")
     module = context.module(table, layer_name, offset=0)

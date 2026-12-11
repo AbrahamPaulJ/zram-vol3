@@ -1,0 +1,92 @@
+{
+ "image": "D-6.8.elf",
+ "rules": "toy_implant.yar",
+ "command": "linux.vmayarascan.VmaYaraScan over every process",
+ "runs": {
+  "stock": [
+   {
+    "seconds": 29.7,
+    "peak_rss_mib": 1041,
+    "returncode": 0,
+    "rows": 70
+   },
+   {
+    "seconds": 28.9,
+    "peak_rss_mib": 1040,
+    "returncode": 0,
+    "rows": 70
+   },
+   {
+    "seconds": 29.7,
+    "peak_rss_mib": 1040,
+    "returncode": 0,
+    "rows": 70
+   }
+  ],
+  "layer": [
+   {
+    "seconds": 36.2,
+    "peak_rss_mib": 843,
+    "returncode": 0,
+    "rows": 4006
+   },
+   {
+    "seconds": 35.8,
+    "peak_rss_mib": 835,
+    "returncode": 0,
+    "rows": 4006
+   },
+   {
+    "seconds": 36.7,
+    "peak_rss_mib": 830,
+    "returncode": 0,
+    "rows": 4006
+   }
+  ],
+  "earlier": [
+   {
+    "seconds": 35.9,
+    "peak_rss_mib": 1052,
+    "returncode": 0,
+    "rows": 4006
+   },
+   {
+    "seconds": 36.7,
+    "peak_rss_mib": 1052,
+    "returncode": 0,
+    "rows": 4006
+   },
+   {
+    "seconds": 38.3,
+    "peak_rss_mib": 1052,
+    "returncode": 0,
+    "rows": 4006
+   }
+  ]
+ },
+ "summary": {
+  "stock": {
+   "peak_rss_mib_max": 1041,
+   "seconds_median": 29.7,
+   "rows": [
+    70
+   ]
+  },
+  "layer": {
+   "peak_rss_mib_max": 843,
+   "seconds_median": 36.2,
+   "rows": [
+    4006
+   ]
+  },
+  "earlier": {
+   "peak_rss_mib_max": 1052,
+   "seconds_median": 36.7,
+   "rows": [
+    4006
+   ]
+  }
+ },
+ "earlier_plugins": "f8cadec (before the read cache bound)",
+ "machine": "WSL 2, 8 cores, 7.9 GB RAM, Python 3.12.3, Volatility 3 2.28.2"
+}

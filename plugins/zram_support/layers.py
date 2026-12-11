@@ -4,11 +4,18 @@
 """Layers: a zram swap device as a data layer, and a Linux Intel32e layer that maps swap PTEs to it.
 
 ``ZramSwapLayer`` exposes one zram swap area as a flat address space in bytes (swap offset * 4096),
-serving decompressed pages. ``ZramSwapMixin`` overrides only ``_translate``: when the page walk
+serving decompressed pages. ``ZramSwapMixin`` overrides ``_translate``: when the page walk
 ends in a swap PTE whose type has a configured ``swap_layers/swap_layers<type>``, the address
 translates into that layer, exactly as ``WindowsIntel32e`` does for pagefiles. Process layers
 copy their parent's class and configuration (``GenericIntelProcess._add_process_layer``), so every
 plugin's process layers inherit the mapping.
+
+Memory: every cache here has a bound. A swap layer keeps up to ``cache_pages`` decompressed pages
+(16 MiB by default) and one swap cache lookup per slot up to ``_LOOKUP_CACHE_ENTRIES``; the Intel
+layers send reads above ``LARGE_READ_BYTES`` to :data:`LARGE_READS`, a least recently used cache
+with a byte budget shared by every layer, instead of the framework's 512-entry ``read`` cache,
+which has no byte bound: a scan that reads whole VMAs (``linux.vmayarascan``) left hundreds of MB
+of VMA copies in it.
 """
 
 import collections
@@ -29,6 +36,53 @@ PAGE_SWAP = "swap"
 PAGE_NONE = "none"
 PAGE_OTHER = "other"
 PAGE_UNMAPPED = "unmapped"
+
+#: Swap cache lookups kept per swap layer (the image does not change, so this only bounds memory).
+_LOOKUP_CACHE_ENTRIES = 1 << 16
+#: Reads longer than this skip the framework's entry-counted ``read`` cache.
+LARGE_READ_BYTES = 1 << 16
+
+
+class ByteLimitedCache:
+    """Least recently used cache of ``bytes`` values whose total length stays within ``max_bytes``.
+
+    A value longer than the whole budget is not kept. Keys hold their layer, as the framework's
+    ``functools.lru_cache`` on ``read`` does.
+    """
+
+    def __init__(self, max_bytes: int) -> None:
+        self.max_bytes = max_bytes
+        self.bytes = 0
+        self._entries: collections.OrderedDict[Any, bytes] = collections.OrderedDict()
+
+    def __len__(self) -> int:
+        return len(self._entries)
+
+    def get(self, key: Any) -> Optional[bytes]:
+        data = self._entries.get(key)
+        if data is not None:
+            self._entries.move_to_end(key)
+        return data
+
+    def put(self, key: Any, data: bytes) -> None:
+        if len(data) > self.max_bytes:
+            return
+        old = self._entries.pop(key, None)
+        if old is not None:
+            self.bytes -= len(old)
+        self._entries[key] = data
+        self.bytes += len(data)
+        while self.bytes > self.max_bytes:
+            _, evicted = self._entries.popitem(last=False)
+            self.bytes -= len(evicted)
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self.bytes = 0
+
+
+#: Large reads of every zram-aware Intel layer (kernel and process layers), 64 MiB in all.
+LARGE_READS = ByteLimitedCache(64 << 20)
 
 
 def construct_if_missing(
@@ -186,9 +240,13 @@ class ZramSwapLayer(interfaces.layers.DataLayerInterface):
 
     def swap_cache_pfn(self, slot: int) -> Optional[int]:
         """PFN of the swap cache page for this slot, which takes precedence over zram."""
-        if slot not in self._swap_cache_pfns:
-            self._swap_cache_pfns[slot] = self.swap_cache.lookup(self.swap_type, slot)
-        return self._swap_cache_pfns[slot]
+        if slot in self._swap_cache_pfns:
+            return self._swap_cache_pfns[slot]
+        pfn = self.swap_cache.lookup(self.swap_type, slot)
+        if len(self._swap_cache_pfns) >= _LOOKUP_CACHE_ENTRIES:
+            self._swap_cache_pfns.clear()
+        self._swap_cache_pfns[slot] = pfn
+        return pfn
 
     def read(self, offset: int, length: int, pad: bool = False) -> bytes:
         output = bytearray()
@@ -275,6 +333,26 @@ class ZramSwapMixin:
                 optional=True,
             )
         ]
+
+    def read(self, offset: int, length: int, pad: bool = False) -> bytes:
+        """The framework's read; above ``LARGE_READ_BYTES`` cached in :data:`LARGE_READS`.
+
+        ``LinearlyMappedLayer.read`` keeps its last 512 results whatever their size, shared by all
+        layers; whole-VMA reads (up to 1 GB each in ``linux.vmayarascan``) piled up there. The
+        bytes returned are the same either way.
+        """
+        if length <= LARGE_READ_BYTES:
+            return super().read(offset, length, pad)
+        key = (self, offset, length, pad)
+        data = LARGE_READS.get(key)
+        if data is None:
+            uncached = getattr(super().read, "__wrapped__", None)
+            if uncached is None:
+                data = super().read(offset, length, pad)
+            else:
+                data = uncached(self, offset, length, pad)
+            LARGE_READS.put(key, data)
+        return data
 
     def swap_layer_for(self, swap_type: int) -> Optional[str]:
         return self._swap_by_type.get(swap_type)

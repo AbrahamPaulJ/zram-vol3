@@ -286,6 +286,14 @@ With the layer, bash also has work stock does not: it parses the 15 recovered en
 that stock reads as missing. About 1 s is fixed cost: finding the swap areas and then making
 Volatility forget the types it resolved for that (see "No side effects").
 
+Memory use (`results/peak_memory_D-6.8.json`, `tools/peak_memory.py`): `linux.vmayarascan` over
+every process of sample D peaks at **843 MiB resident with the layer, 1,041 MiB with stock
+Volatility** (WSL 2, highest of 3 runs each; 36.2 s and 29.7 s median). Most of it is Volatility's
+own: the kernel's ISF is loaded twice, and its `read` cache keeps the last 512 results whatever
+their size, so whole-VMA reads piled up there. The layer's reads above 64 KiB now go to one
+64 MiB cache instead (before that change: 1,052 MiB, 36.7 s, same rows), and its own caches are
+bounded (16 MiB of decompressed pages per zram device).
+
 ## No side effects
 
 With the layer installed, the only pages that change are those behind a zram swap entry.
@@ -397,6 +405,7 @@ python3 tools/check_shmem.py U3-probe-7.0.elf S T/U3-probe-7.0 --cache-path CACH
 python3 tools/check_owners.py A-6.8.elf S --marker T/A-6.8/marker.json --cache-path CACHE --json results/check_owners_A-6.8.json
 python3 tools/check_owners.py U3-probe-7.0.elf S --probe T/U3-probe-7.0 --cache-path CACHE --json results/check_owners_U3-probe-7.0.json
 python3 tools/check_yara.py D-6.8.elf S toy_implant.yar --cache-path CACHE --json results/check_yara_D-6.8.json
+python3 tools/peak_memory.py D-6.8.elf S toy_implant.yar --cache-path CACHE --json results/peak_memory_D-6.8.json
 python3 tools/u1u3_summary.py results/u1u3_summary.json
 # F: score the stock and plugin outputs recorded in the truth folder (T/F-fedora44/vol), then condense
 python3 tools/check_fileless.py T/F-fedora44 T/F-fedora44/vol
@@ -412,7 +421,7 @@ and writes `results/samples_release.tsv`; `tools/render_paper.py` renders `docs/
 
 ## Tests
 
-`python -m pytest` (no image needed): 784 tests, all passing in 10.8 s (`results/repo_facts.json`,
+`python -m pytest` (no image needed): 789 tests, all passing in 10.8 s (`results/repo_facts.json`,
 fields `tests_passed` and `tests_seconds`; WSL 2, Python 3.12.3, Volatility 3 2.28.2). They cover the codecs (vectors from real
 compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
 encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the

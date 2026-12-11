@@ -38,5 +38,6 @@
   "6.19": "kernel version (Fedora, mem_cgroup_ids)",
   "2023": "product name: Amazon Linux 2023",
   "800": "Amazon Linux 2023 threshold for zram by default, MB of RAM (AWS docs, paper section 2.7)",
-  "13": "Debian release number (Raspberry Pi OS trixie is Debian 13 based)"
+  "13": "Debian release number (Raspberry Pi OS trixie is Debian 13 based)",
+  "512": "entries of Volatility's functools.lru_cache on LinearlyMappedLayer.read (framework constant)"
 }
