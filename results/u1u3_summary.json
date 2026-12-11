@@ -105,6 +105,16 @@
     "slots_with_several_owners": 0,
     "slots_seconds": 30.7
    },
+   "J": {
+    "truth_swapped": 12103,
+    "attributed": 12103,
+    "attributed_pct": 100.0,
+    "slot_sha256_match": 12103,
+    "used_slots": 14723,
+    "unattributed_slots": 0,
+    "slots_with_several_owners": 0,
+    "slots_seconds": 43.2
+   },
    "U3 probe 6.1": {
     "truth_swapped": 2048,
     "attributed": 2048,
@@ -137,16 +147,16 @@
    }
   },
   "totals": {
-   "truth_swapped": 45316,
-   "attributed": 45316,
-   "slot_sha256_match": 45316,
-   "used_slots": 59013,
+   "truth_swapped": 57419,
+   "attributed": 57419,
+   "slot_sha256_match": 57419,
+   "used_slots": 73736,
    "unattributed_slots": 1,
    "slots_with_several_owners": 0,
    "attributed_pct": 100.0,
-   "marker_attributed": 37345,
+   "marker_attributed": 49448,
    "probe_attributed": 7971,
-   "owned_slots": 59012
+   "owned_slots": 73735
   }
  },
  "u1_yara_D": {

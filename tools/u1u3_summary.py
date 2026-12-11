@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RESULTS = os.path.join(HERE, "..", "results")
 
 PROBES = {"6.1": "U3-probe-6.1", "6.8": "U3-probe-6.8", "7.0": "U3-probe-7.0"}
-MARKERS = {"A": "A-6.8", "B": "B-7.0.0-43", "C": "C-6.1"}
+MARKERS = {"A": "A-6.8", "B": "B-7.0.0-43", "C": "C-6.1", "J": "J-5.15"}
 
 
 def load(name):

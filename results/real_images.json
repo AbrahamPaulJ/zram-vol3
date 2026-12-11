@@ -1,12 +1,12 @@
 {
  "totals": {
-  "samples": 3,
-  "marker_pages": 49152,
-  "marker_pages_verified": 49152,
-  "swapped": 37345,
-  "swapped_verified": 37345,
-  "zsmalloc_objects": 28009,
-  "spanning_objects": 387,
+  "samples": 4,
+  "marker_pages": 65536,
+  "marker_pages_verified": 65536,
+  "swapped": 49448,
+  "swapped_verified": 49448,
+  "zsmalloc_objects": 37086,
+  "spanning_objects": 480,
   "failures": 0
  },
  "samples": [
@@ -19,6 +19,15 @@
    "marker_pages_verified": 16384,
    "swapped": 12260,
    "swapped_verified": 12260,
+   "resident": 4124,
+   "slot_states": {
+    "compressed": 6130,
+    "huge": 3065,
+    "same-filled": 3065
+   },
+   "encodings_index_above_0": {
+    "V1": 6042
+   },
    "by_device": {
     "type 0 (lzo-rle)": "4137/4137",
     "type 1 (lz4)": "4049/4049",
@@ -42,6 +51,15 @@
    "marker_pages_verified": 16384,
    "swapped": 12285,
    "swapped_verified": 12285,
+   "resident": 4099,
+   "slot_states": {
+    "compressed": 6143,
+    "huge": 3071,
+    "same-filled": 3071
+   },
+   "encodings_index_above_0": {
+    "V2": 6078
+   },
    "by_device": {
     "type 0 (lzo-rle)": "4187/4187",
     "type 1 (lz4)": "4155/4155",
@@ -65,6 +83,15 @@
    "marker_pages_verified": 16384,
    "swapped": 12800,
    "swapped_verified": 12800,
+   "resident": 3584,
+   "slot_states": {
+    "compressed": 6400,
+    "huge": 3200,
+    "same-filled": 3200
+   },
+   "encodings_index_above_0": {
+    "V1": 6268
+   },
    "by_device": {
     "type 0 (lzo-rle)": "4096/4096",
     "type 1 (lz4)": "4608/4608",
@@ -77,6 +104,38 @@
    },
    "swap_cache_hits": 0,
    "swapped_pages_per_second": 4393,
+   "failures": 0
+  },
+  {
+   "sample": "J-5.15",
+   "kernel": "5.15.0-203-generic",
+   "distribution": "Ubuntu 22.04",
+   "source": "check_truth_J-5.15.json",
+   "marker_pages": 16384,
+   "marker_pages_verified": 16384,
+   "swapped": 12103,
+   "swapped_verified": 12103,
+   "resident": 4281,
+   "slot_states": {
+    "compressed": 6051,
+    "huge": 3026,
+    "same-filled": 3026
+   },
+   "encodings_index_above_0": {
+    "V1": 5929
+   },
+   "by_device": {
+    "type 0 (lzo-rle)": "4032/4032",
+    "type 1 (lz4)": "4074/4074",
+    "type 2 (zstd)": "3997/3997"
+   },
+   "zsmalloc_objects": 9077,
+   "spanning_objects": 93,
+   "encodings": {
+    "V1": 9077
+   },
+   "swap_cache_hits": 0,
+   "swapped_pages_per_second": 4360,
    "failures": 0
   }
  ],
@@ -189,6 +248,62 @@
      "huge": 1024,
      "compressed_bytes": 5093767,
      "pool_pages": 1346
+    },
+    "all_equal": true
+   }
+  },
+  "J-5.15": {
+   "zram0": {
+    "algorithm": "lzo-rle",
+    "guest_mm_stat": {
+     "orig_data_size": 20189184,
+     "compr_data_size": 5486071,
+     "mem_used_total": 5840896,
+     "same_pages": 1051,
+     "huge_pages": 1022
+    },
+    "plugin": {
+     "pages_stored": 4929,
+     "same_filled": 1051,
+     "huge": 1022,
+     "compressed_bytes": 5486071,
+     "pool_pages": 1426
+    },
+    "all_equal": true
+   },
+   "zram1": {
+    "algorithm": "lz4",
+    "guest_mm_stat": {
+     "orig_data_size": 20189184,
+     "compr_data_size": 5462060,
+     "mem_used_total": 5812224,
+     "same_pages": 1030,
+     "huge_pages": 1004
+    },
+    "plugin": {
+     "pages_stored": 4929,
+     "same_filled": 1030,
+     "huge": 1004,
+     "compressed_bytes": 5462060,
+     "pool_pages": 1419
+    },
+    "all_equal": true
+   },
+   "zram2": {
+    "algorithm": "zstd",
+    "guest_mm_stat": {
+     "orig_data_size": 19927040,
+     "compr_data_size": 5007503,
+     "mem_used_total": 5464064,
+     "same_pages": 981,
+     "huge_pages": 1000
+    },
+    "plugin": {
+     "pages_stored": 4865,
+     "same_filled": 981,
+     "huge": 1000,
+     "compressed_bytes": 5007503,
+     "pool_pages": 1334
     },
     "all_equal": true
    }

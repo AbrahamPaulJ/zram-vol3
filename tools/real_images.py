@@ -3,8 +3,8 @@
 #
 """Sums the per-sample ``check_truth`` results of the lab images into one file.
 
-Reads ``results/check_truth_A-6.8.json``, ``check_truth_B-7.0.0-43.json`` and ``check_truth_C-6.1.json``
-and writes per-sample rows plus totals over the three kernels (6.8, 7.0, 6.1). With ``--truth DIR``
+Reads ``results/check_truth_A-6.8.json``, ``check_truth_B-7.0.0-43.json``, ``check_truth_C-6.1.json`` and
+``check_truth_J-5.15.json`` and writes per-sample rows plus totals over the four kernels (6.8, 7.0, 6.1, 5.15). With ``--truth DIR``
 (the samples' ground-truth folders), it also compares each ``results/<sample>.linux.zram.Devices.txt``
 with the guest's ``mm_stat`` recorded right before the dump.
 
@@ -32,6 +32,7 @@ SAMPLES = [
         "Ubuntu 24.04 HWE",
     ),
     ("C-6.1", "check_truth_C-6.1.json", "6.1.0-58-cloud-amd64", "Debian 12"),
+    ("J-5.15", "check_truth_J-5.15.json", "5.15.0-203-generic", "Ubuntu 22.04"),
 ]
 
 DEVICE_COLUMNS = {
@@ -100,6 +101,15 @@ def compare_devices(sample, truth_dir):
     return out
 
 
+def states(slot_states):
+    """Slot states summed over page kinds: compressed / same-filled / huge."""
+    out = {}
+    for key, count in slot_states.items():
+        state = key.split("/", 1)[1]
+        out[state] = out.get(state, 0) + count
+    return out
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("out")
@@ -126,6 +136,9 @@ def main():
                 "marker_pages_verified": result["pages_verified"],
                 "swapped": result["swapped_total"],
                 "swapped_verified": result["swapped_verified"],
+                "resident": result["pages_total"] - result["swapped_total"],
+                "slot_states": states(result["slot_states"]),
+                "encodings_index_above_0": result.get("encodings_index_above_0", {}),
                 "by_device": devices,
                 "zsmalloc_objects": result["zsmalloc_objects"],
                 "spanning_objects": result["spanning_objects"],

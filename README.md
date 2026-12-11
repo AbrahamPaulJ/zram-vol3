@@ -14,7 +14,7 @@ zram on zsmalloc, Volatility 3, a layer transparent to every plugin across three
 current compressors, tmpfs, `/dev/shm` and memfd recovery, and an owner for every slot ("Prior
 work" below).
 
-Results (2026-12-11), on real memory images of kernels **6.1, 6.8, 7.0** and **6.19** (stock
+Results (2026-12-11), on real memory images of kernels **5.15, 6.1, 6.8, 7.0** and **6.19** (stock
 Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
 
 | What the investigator asks | Stock | With this entry | Ground truth (guest) |
@@ -24,8 +24,8 @@ Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
 | Fileless payloads on stock Fedora 44 (sample F, Cloud image, zram as Fedora ships it): memfd-launched ELF (PUMAKIT style), deleted `/dev/shm` ELF (BPFDoor style), tmpfs blob; pages equal to the staged files | 0 of 490; memfd not listed | **490 of 490**, file SHA-256 equal | 490 staged, all in zram |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 (19 staged files) | 0 of 10 memfds listed, 0 swapped pages | **9,579 of 9,579** pages, 7,971 from zram | fill-time SHA-256 |
-| Swapped process pages on three kernels (LZO-RLE, LZ4, Zstandard) | unreadable | **37,345 of 37,345** | fill-time SHA-256 and pagemap |
-| Owner of each swapped page, six images | not available | **45,316 of 45,316** | marker PID and address, file and index |
+| Swapped process pages on four kernels (LZO-RLE, LZ4, Zstandard) | unreadable | **49,448 of 49,448** | fill-time SHA-256 and pagemap |
+| Owner of each swapped page, seven images | not available | **57,419 of 57,419** | marker PID and address, file and index |
 | Side effects on an image without zram (37 stock plugins) | | 37 of 37 identical | |
 
 Reach: swap on zram is on by default on Fedora (since Fedora 33), ChromeOS, Pop!_OS, Bazzite,
@@ -185,9 +185,10 @@ rule over every slot and prints each hit with that owner. `tools/check_owners.py
 | A (6.8), marker PID 1396 + exact address | **12,260 / 12,260** | 12,260 | `/system.slice/zmarker.service` |
 | B (7.0), marker PID 1411 | **12,285 / 12,285** | 12,285 | same |
 | C (6.1), marker PID 633 | **12,800 / 12,800** | 12,800 | same |
+| J (5.15), marker PID 1297 | **12,103 / 12,103** | 12,103 | same |
 | U3 probes 6.1 / 6.8 / 7.0, file + page index | **2,048 / 2,560 / 3,363**, all | all | `/system.slice/u3probe.service` |
 
-Of the 59,013 used slots on these six images, 59,012 have an owner; the remaining one (on the 6.1
+Of the 73,736 used slots on these seven images, 73,735 have an owner; the remaining one (on the 6.1
 probe, charged to the probe's cgroup) is referenced by no PTE and no file, and is reported as
 `unattributed` (cause not traced). Slot 0 of each device is reported as the swap header.
 
@@ -210,7 +211,8 @@ Out of scope, with reasons:
   tree; not read.
 - **arm64**: Volatility 3 has no AArch64 Linux support yet (pull request 1088 is open), so Android
   images cannot be loaded at all; the swap PTE decoding here is x86_64 only.
-- **Kernels before 5.15**: the slot layouts from 5.15 on are covered (5.15 by synthetic tests only).
+- **Kernels before 5.15**: the slot layouts from 5.15 on are covered (5.15 on a real Ubuntu 22.04
+  image, sample J).
 - **Live acquisitions**: a page that moved between zram and RAM during acquisition is smeared like
   any other page (paper, "Smear in live acquisitions"). The samples here are consistent QEMU dumps.
 
@@ -241,12 +243,21 @@ git clone <this repository> zram-vol3
 
 ## Samples and symbols
 
-Eight memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
-symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums: A to D for the
-layer, the three U3 probe images for the shmem plugins and slot owners, and F, a stock Fedora 44
-image with a fileless-staging scenario. Download:
-**SAMPLES_URL** (placeholder until the samples are published). What each sample proves and the
+Nine memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
+symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums: A to D and J (5.15)
+for the layer, the three U3 probe images for the shmem plugins and slot owners, and F, a stock Fedora 44
+image with a fileless-staging scenario. Download: the GitHub release
+[`samples-2026-12`](https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12) (`SHA256SUMS` included). What each sample proves and the
 output to expect: [`docs/samples.md`](docs/samples.md).
+
+```
+# every file (total size below the sample table):
+gh release download samples-2026-12 --repo AbrahamPaulJ/zram-vol3 && sha256sum -c SHA256SUMS
+# or one sample without gh, for example D with its ISF and truth:
+for f in SHA256SUMS D-6.8.elf.xz D-6.8.truth.tar.xz 6.8.0-147-generic.json.xz toy_implant.yar; do
+  curl -LO https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/$f; done
+grep -E 'D-6.8|6.8.0-147|toy_implant' SHA256SUMS | sha256sum -c
+```
 
 | Sample | Kernel | zram | Image bytes (download, xz) | sha256 of the image |
 |---|---|---|---|---|
@@ -258,21 +269,22 @@ output to expect: [`docs/samples.md`](docs/samples.md).
 | `U3-probe-6.8.elf` (U3 probe) | Ubuntu 24.04, 6.8.0-147-generic | as above | 2,164,459,643 (109,039,236) | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` (U3 probe) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as above | 2,164,459,643 (141,756,144) | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | `F-fedora44.elf` (stock Fedora, fileless scenario) | Fedora 44, 6.19.10-300.fc44.x86_64 | Fedora's `zram-generator-defaults`: one device, lzo-rle | 2,164,459,643 (122,768,844) | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| `J-5.15.elf` (lab) | Ubuntu 22.04, 5.15.0-203-generic | as A | 2,164,459,643 (180,820,364) | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
 Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first.
 [`docs/samples.md`](docs/samples.md) gives the unpack commands and the layout the commands below
 use: `S` holds the ISFs, `T` the truth folders. The whole set, with ISFs, truth archives and
-`SHA256SUMS`, is 1,822,760,938 bytes (`results/samples_release.tsv`). The ISF must include
+`SHA256SUMS`, is 2,006,709,565 bytes (`results/samples_release.tsv`). The ISF must include
 zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the probes share
-the ISFs of C, A and B; F has its own). Pass the directory that holds it with `-s` (or copy it
+the ISFs of C, A and B; F and J have their own). Pass the directory that holds it with `-s` (or copy it
 under `volatility3/symbols/linux/`). Volatility picks the ISF whose banner matches the image, so
-`-s S` works for every sample even with all four ISFs below it.
+`-s S` works for every sample even with all five ISFs below it.
 
 To build an ISF for your own image:
 `dwarf2json linux --elf vmlinux --elf-types zram.ko --system-map System.map | xz > symbols/linux/NAME.json.xz`.
 If the ISF has no zram types, Volatility runs as usual and logs that command.
 
-## Real images: every marker page checked (samples A, B, C)
+## Real images: every marker page checked (samples A, B, C, J)
 
 Each lab image has three zram swap devices at equal priority (lzo-rle, lz4, zstd) and a marker
 process with 16,384 pages whose SHA-256 was recorded in the guest at fill time; the guest's pagemap
@@ -285,18 +297,19 @@ summed in `results/real_images.json`):
 | A | 6.8 (Ubuntu 24.04) | **12,260 / 12,260** | 4,137 / 4,049 / 4,074, all verified | 9,195 (V1), 129 span two pages | 2,560 pages/s |
 | B | 7.0 (Ubuntu 24.04 HWE) | **12,285 / 12,285** | 4,187 / 4,155 / 3,943, all verified | 9,214 (V2, `zpdesc`), 164 span | 1,971 pages/s |
 | C | 6.1 (Debian 12) | **12,800 / 12,800** | 4,096 / 4,608 / 4,096, all verified | 9,600 (V1, zsmalloc as a module), 94 span | 4,393 pages/s |
-| **Total** | three kernels | **37,345 / 37,345** | | 28,009 objects, 387 span | |
+| J | 5.15 (Ubuntu 22.04) | **12,103 / 12,103** | 4,032 / 4,074 / 3,997, all verified | 9,077 (V1, zsmalloc built in), 93 span | 4,360 pages/s |
+| **Total** | four kernels | **49,448 / 49,448** | | 37,086 objects, 480 span | |
 
-- All 49,152 marker pages (resident and swapped) match their fill-time hash; 0 failures.
+- All 65,536 marker pages (resident and swapped) match their fill-time hash; 0 failures.
 - The swap entry decoded from each PTE equals the guest's pagemap for every swapped page.
 - The encoding column is not a count of independent confirmations: an object with index 0 (every
   huge object, and the first of each zspage) decodes the same under V1 and V2. The objects with a
-  nonzero index, which only one encoding decodes, number 6,042 / 6,078 / 6,268 on A / B / C
+  nonzero index, which only one encoding decodes, number 6,042 / 6,078 / 6,268 / 5,929 on A / B / C / J
   (`encodings_index_above_0`).
 - The swap cache was checked for every swapped page: 0 hits (the marker was idle). On 7.0 the swap
   cache is the per-cluster swap table, read as such.
-- `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C and D (pages stored,
-  same-filled, huge, compressed bytes, pool pages): `results/real_images.json` (B, C) and
+- `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C, D and J (pages stored,
+  same-filled, huge, compressed bytes, pool pages): `results/real_images.json` (B, C, J) and
   `results/before_after.json` (A, D).
 - Read rate: swapped pages read cold through the process layer, page walk included. B and C shared
   the machine with other Volatility jobs, so treat the column as indicative.
@@ -328,7 +341,7 @@ Details: paper, "Version-specific findings".
 
 | Part | State |
 |---|---|
-| Kernels on real images | 6.1 (Debian 12), 6.8 (Ubuntu 24.04), 7.0 (Ubuntu 24.04 HWE): every marker page verified (above) |
+| Kernels on real images | 5.15 (Ubuntu 22.04), 6.1 (Debian 12), 6.8 (Ubuntu 24.04), 7.0 (Ubuntu 24.04 HWE): every marker page verified (above) |
 | Kernels on synthetic tests only | 9 synthetic kernel eras from 5.15 to 7.x, including 46-bit physical address builds and the obj encoding of 7.3+ |
 | Pure-Python LZO1X and LZO-RLE decoder | Written from the kernel's `Documentation/staging/lzo.rst`. Passes the vectors from the kernel's own `lib/lzo/lzo1x_compress.c` (built as a userspace harness) and from liblzo2 |
 | lz4 / lz4hc, zstd, deflate | `lz4` package or a pure-Python block decoder; `zstandard` (or `compression.zstd` on Python 3.14+); `zlib`. A missing package is reported, never guessed |
@@ -351,7 +364,7 @@ Details: paper, "Version-specific findings".
 - A swap cache hit on a real image, the 7.1 swap table's PFN entries and a folio caught before
   `PG_uptodate` (unit-tested on synthetic kernels; on real images only the "not in the swap cache"
   case occurs).
-- Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), 5.15, and 7.3 or later:
+- Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), and 7.3 or later:
   unit-tested only.
 - shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
   slot with two owners (a swapped page shared after `fork`), SysV and shared anonymous memory with

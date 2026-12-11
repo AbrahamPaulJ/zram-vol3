@@ -1,9 +1,10 @@
 # Memory samples
 
-Download: **SAMPLES_URL** (placeholder until the samples are published).
+Download: the GitHub release [`samples-2026-12`](https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12); each file is at
+`https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/<file>`.
 
-Eight memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
-D for the translation layer, three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
+Nine memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
+D and J (5.15) for the translation layer, three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
 owners, and sample F, a stock Fedora 44 image with a fileless-staging scenario. Each is an ELF
 core written by QMP `dump-guest-memory` with the guest paused, so the image is consistent (no
 smear). Each comes with the symbol file (ISF) of its kernel, which includes the zram module's
@@ -21,19 +22,22 @@ the images.
 | `D-6.8.elf.xz` | sample D | 306,062,764 |
 | `U3-probe-6.1.elf.xz`, `U3-probe-6.8.elf.xz`, `U3-probe-7.0.elf.xz` | U3 probe images | 74,612,572 / 109,039,236 / 141,756,144 |
 | `F-fedora44.elf.xz` | sample F (stock Fedora 44, 6.19.10-300.fc44.x86_64) | 122,768,844 |
+| `J-5.15.elf.xz` | sample J (Ubuntu 22.04, 5.15.0-203-generic) | 180,820,364 |
 | `6.8.0-147-generic.json.xz` | ISF for A, D and the 6.8 probe (vmlinux plus zram.ko types) | 3,334,976 |
 | `7.0.0-43-generic.json.xz` | ISF for B and the 7.0 probe | 3,839,060 |
 | `6.1.0-58-cloud-amd64.json.xz` | ISF for C and the 6.1 probe | 1,803,384 |
 | `6.19.10-300.fc44.x86_64.json.xz` | ISF for F | 3,641,744 |
+| `5.15.0-203-generic.json.xz` | ISF for J | 2,440,284 |
 | `A-6.8.truth.tar.xz`, `B-7.0.0-43.truth.tar.xz`, `C-6.1.truth.tar.xz` | ground-truth folder of each lab sample | 684,592 / 682,940 / 668,720 |
 | `D-6.8.truth.tar.xz` | ground-truth folder of sample D | 3,413,120 |
 | `F-fedora44.truth.tar.xz` | ground-truth folder of sample F (502 files, 70,658,245 bytes unpacked) | 11,568,920 |
+| `J-5.15.truth.tar.xz` | ground-truth folder of sample J, with the checks' `vol/` output | 687,720 |
 | `U3-probe-6.1.truth.tar.xz`, `U3-probe-6.8.truth.tar.xz`, `U3-probe-7.0.truth.tar.xz` | ground-truth folder of each probe | 115,736 / 115,528 / 124,796 |
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
 | `fileless_toy.yar` | the YARA rule used on sample F | 1,397 |
 | `SHA256SUMS` | SHA-256 of every file above | |
 
-Total: 1,822,760,938 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
+Total: 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
 compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
 dump time (below).
@@ -41,14 +45,14 @@ dump time (below).
 ```
 sha256sum -c SHA256SUMS
 xz -dk A-6.8.elf.xz                     # 2,164,459,643 bytes; about 2 GiB per image once decompressed
-mkdir -p S/68 S/70 S/61 S/619 T
+mkdir -p S/68 S/70 S/61 S/619 S/515 T
 cp 6.8.0-147-generic.json.xz S/68/; cp 7.0.0-43-generic.json.xz S/70/; cp 6.1.0-58-cloud-amd64.json.xz S/61/
-cp 6.19.10-300.fc44.x86_64.json.xz S/619/
+cp 6.19.10-300.fc44.x86_64.json.xz S/619/; cp 5.15.0-203-generic.json.xz S/515/
 for f in *.truth.tar.xz; do tar -C T -xJf "$f"; done
 ```
 
 One directory per kernel (the `tools/` commands in the README were run that way, for example
-`S/68` for A and D); `vol -s S` also works with all four below it, because Volatility picks the
+`S/68` for A and D); `vol -s S` also works with all five below it, because Volatility picks the
 ISF whose banner matches the image.
 
 | Image | Bytes | SHA-256 (decompressed) |
@@ -61,14 +65,16 @@ ISF whose banner matches the image.
 | `U3-probe-6.8.elf` | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | `F-fedora44.elf` | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| `J-5.15.elf` | 2,164,459,643 | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
-## Lab samples A, B, C: what they prove
+## Lab samples A, B, C, J: what they prove
 
-Same recipe on three kernels: three zram swap devices at equal priority (zram0 lzo-rle, zram1 lz4,
+Same recipe on four kernels: three zram swap devices at equal priority (zram0 lzo-rle, zram1 lz4,
 zram2 zstd, 1 GB each), disk swap off, `vm.swappiness=200`; a marker process in its own systemd
 scope maps 16,384 pages and fills page `i` by kind `i mod 4` (text, random, one repeated 8-byte
 word, half zero), recording the SHA-256 of each page at fill time; cgroup `memory.reclaim` pushes
-about three quarters of it into zram; `/proc/PID/pagemap` is read right before the dump and again
+about three quarters of it into zram (5.15 has no `memory.reclaim`, so on J the scope's
+`memory.high` is lowered and restored instead); `/proc/PID/pagemap` is read right before the dump and again
 after it (no entry changed).
 
 | Sample | Kernel | Marker PID | What it exercises |
@@ -76,6 +82,7 @@ after it (no entry changed).
 | A | Ubuntu 24.04, 6.8.0-147-generic | 1396 | zsmalloc obj encoding V1, `comp_algs`, `swapper_spaces` swap cache |
 | B | Ubuntu 24.04 HWE, 7.0.0-43-generic | 1411 | encoding V2, `zpdesc`, the `handle` plus `attr` slot entry, swap table (6.18+), unsized `swap_info`, `atomic64_t` counters |
 | C | Debian 12, 6.1.0-58-cloud-amd64 | 633 | `char compressor[]`, encoding V1, zsmalloc built as a module, unsized `swap_info` |
+| J | Ubuntu 22.04 (stock cloud image, GA kernel), 5.15.0-203-generic | 1297 | the 5.15 slot layout, encoding V1, zsmalloc built into vmlinux, util-linux 2.37 |
 
 Check one with:
 
@@ -100,6 +107,7 @@ swapped pages on type 2 (zstd): 3943/3943 verified
 | A | 16384/16384 verified | 4137/4137, 4049/4049, 4074/4074 | `{'V1': 9195}` | `results/check_truth_A-6.8.txt` |
 | B | 16384/16384 verified | 4187/4187, 4155/4155, 3943/3943 | `{'V2': 9214}` | `results/check_truth_B-7.0.0-43.txt` |
 | C | 16384/16384 verified | 4096/4096, 4608/4608, 4096/4096 | `{'V1': 9600}` | `results/check_truth_C-6.1.txt` |
+| J | 16384/16384 verified | 4032/4032, 4074/4074, 3997/3997 | `{'V1': 9077}` | `results/check_truth_J-5.15.txt` |
 
 `linux.zram.Devices` on each should equal the `mm_stat` lines in the sample's
 `zram_state_predump.txt` (pages stored = first field / 4096, compressed bytes = second field,

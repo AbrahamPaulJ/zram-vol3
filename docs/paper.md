@@ -23,7 +23,7 @@ and the shmem and owner views are new here (section 3).
 
 Every result is checked against ground truth recorded inside the guest:
 
-- On kernels 6.1, 6.8 and 7.0, all 37,345 swapped marker pages (LZO-RLE, LZ4, Zstandard) decode to
+- On kernels 5.15, 6.1, 6.8 and 7.0, all 49,448 swapped marker pages (LZO-RLE, LZ4, Zstandard) decode to
   their fill-time SHA-256, and every swap entry equals the kernel's pagemap.
 - On Ubuntu's default zram configuration, `linux.bash.Bash` recovers all 14 commands of an attacker
   session (stock: 0) and a YARA rule finds 4,006 hits in an idle implant (stock: 70).
@@ -31,7 +31,7 @@ Every result is checked against ground truth recorded inside the guest:
   blob, 490 pages all in zram, are rebuilt with SHA-256 equal to the staged files; stock Volatility
   gets 0 of those pages right.
 - 9,579 of 9,579 pages of 19 staged shmem files are rebuilt on three kernels (stock lists 0 of 10
-  memfds), and 45,316 of 45,316 swapped pages are attributed to the right owner on six images.
+  memfds), and 57,419 of 57,419 swapped pages are attributed to the right owner on seven images.
 
 ## Results at a glance
 
@@ -44,8 +44,8 @@ Same Volatility 3 2.28.2, same command; "stock" adds `--zram-disable`.
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | 3,671 | 2,419 resident, 1,305 swapped |
 | Fileless payloads on stock Fedora 44 (sample F): pages equal to the staged files | 0 of 490; memfd not listed | 490 of 490 | 490 staged, all in zram |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 | 0 of 10 memfds listed, 0 swapped pages | 9,579 of 9,579 pages, 7,971 from zram | fill-time SHA-256 |
-| Swapped process pages, three kernels | unreadable | 37,345 of 37,345 | fill-time SHA-256 and pagemap |
-| Owner of each swapped page | not available | 45,316 of 45,316 | marker PID and address, file and index |
+| Swapped process pages, four kernels | unreadable | 49,448 of 49,448 | fill-time SHA-256 and pagemap |
+| Owner of each swapped page | not available | 57,419 of 57,419 | marker PID and address, file and index |
 | Side effects on an image without zram (37 stock plugins) | | 37 of 37 identical | |
 
 The bash history recovered from sample D (`linux.bash.Bash --pid 1436`, first rows; stock prints
@@ -704,7 +704,7 @@ and write files only through `self.open()` under `--dump`.
 The counters of `linux.zram.Devices` are read from the device's own statistics in `struct zram`
 and from the zsmalloc pool, the same counters the kernel reports in `mm_stat`, so a comparison
 with the guest's `mm_stat` checks that the structures were found and read correctly. On all ten
-devices of samples A to D they are equal (section 6.3).
+devices of samples A to D and J they are equal (section 6.3).
 
 Each column holds one typed fact: a list such as the recompression algorithms or the holders of
 a file becomes several columns or child rows, never a joined string. Selecting rows by value is
@@ -929,9 +929,9 @@ taken once from the ISF, with caches, and decoded pages are kept in an LRU. Meas
 | deflate, `zlib` | 44,201 |
 
 End to end, through the process layer that Volatility builds and including the page-table walk,
-`tools/check_truth.py` reads swapped pages cold at 2,560 pages per second on sample A, 1,971 on B
-and 4,393 on C in the latest run (`results/check_truth_A-6.8.json`, `check_truth_B-7.0.0-43.json`,
-`check_truth_C-6.1.json`). These figures are indicative
+`tools/check_truth.py` reads swapped pages cold at 2,560 pages per second on sample A, 1,971 on B,
+4,393 on C and 4,360 on J in the latest run (`results/check_truth_A-6.8.json`, `check_truth_B-7.0.0-43.json`,
+`check_truth_C-6.1.json`, `check_truth_J-5.15.json`). These figures are indicative
 only: they depend on what the host has cached, and the same reader measured between 2,130 and
 3,800 pages per second on A in other runs (2,130 in the earlier run
 `results/check_truth_A.json`; 3,800 in `results/perf_review_fixes.json`, which also holds 2,607, 3,406
@@ -959,8 +959,7 @@ All images come from a disposable QEMU/KVM guest with 2 GiB of RAM and two virtu
 host without LA57 (so 4-level paging), dumped with QMP `dump-guest-memory` [QEMU-DUMP], which
 pauses the guest for the duration of the dump; the image is therefore consistent (no smear). Each
 sample ships with its ISF (vmlinux plus zram module types), its ground-truth folder and SHA-256
-sums, at **SAMPLES_URL** [placeholder: the download location is added once the samples are
-published]; file names, compressed sizes and the expected `check_truth.py` output of each are in
+sums, at <https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12>; file names, compressed sizes and the expected `check_truth.py` output of each are in
 `docs/samples.md`.
 
 | Sample | Kernel | zram configuration | Purpose |
@@ -968,6 +967,7 @@ published]; file names, compressed sizes and the expected `check_truth.py` outpu
 | A | Ubuntu 24.04, `6.8.0-147-generic` | three 1 GB devices: lzo-rle, lz4, zstd; equal priority | lab: V1 encoding, `comp_algs`, `swapper_spaces` |
 | B | Ubuntu 24.04 HWE, `7.0.0-43-generic` | as A | lab: V2 encoding, `zpdesc`, `handle` plus `attr` union, swap table |
 | C | Debian 12, `6.1.0-58-cloud-amd64` (6.1.194-1) | as A | lab: `char compressor[]`, V1, zsmalloc as a module |
+| J | Ubuntu 22.04 (stock cloud image, GA kernel), `5.15.0-203-generic` | as A | lab: the 5.15 slot layout, V1, zsmalloc built in |
 | D | Ubuntu 24.04, `6.8.0-147-generic` | Ubuntu's `systemd-zram-generator` package defaults: one device, lzo-rle, 983.5 MiB | scenario |
 | U3 probe 6.1 | Debian 12, `6.1.0-58-cloud-amd64` | one 1 GB device, lzo-rle | shmem files and slot owners (section 6.8) |
 | U3 probe 6.8 | Ubuntu 24.04, `6.8.0-147-generic` | as above | as above |
@@ -984,14 +984,15 @@ published]; file names, compressed sizes and the expected `check_truth.py` outpu
 | U3 probe 6.8 | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | U3 probe 7.0 | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | F | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| J | 2,164,459,643 | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
 The current Ubuntu HWE kernel when B was made was 7.0.0-44, for which no debug symbol package had
-been published yet, so B uses 7.0.0-43. None of the three kernel builds sets
+been published yet, so B uses 7.0.0-43. None of the four lab kernel builds sets
 `CONFIG_ZRAM_MULTI_COMP`, so recompression could not be exercised on a real image; the
 recompression priority bits are zero in every sample and that path is covered by unit tests only.
 Fedora and Arch build their kernels with it (section 2.7).
 
-Lab samples (A, B, C) are made the same way:
+Lab samples (A, B, C, J) are made the same way:
 
 1. Set up zram swap with one device per algorithm, all at the same priority, so the kernel
    distributes slots across them; disable disk swap; set `vm.swappiness=200`.
@@ -1003,7 +1004,8 @@ Lab samples (A, B, C) are made the same way:
    Pages are never read again inside the guest: reading a swapped page would fault it back in.
 3. Push part of the marker into zram with the cgroup v2 `memory.reclaim` interface on the
    marker's scope [CGROUP2] (58 MiB requested), leaving about a quarter resident so both paths
-   are tested.
+   are tested. Kernel 5.15 has no `memory.reclaim`, so for J the scope's `memory.high` is lowered
+   until the scope is under it, then restored.
 4. Immediately before the dump, record `/proc/PID/pagemap` for the marker's range (present bit,
    swapped bit, swap type and offset; reading pagemap does not fault pages in) [K-PAGEMAP]; after
    the dump, read it again and confirm that no entry changed.
@@ -1048,16 +1050,17 @@ passes both checks on every kernel; no failure was recorded.
 | A (6.8) | 16,384 | 4,124 | 12,260 | 12,260 / 12,260 | 16,384 / 16,384 | 6,130 / 3,065 / 3,065 | V1: 9,195 objects, 129 spanning two pages |
 | B (7.0) | 16,384 | 4,099 | 12,285 | 12,285 / 12,285 | 16,384 / 16,384 | 6,143 / 3,071 / 3,071 | V2: 9,214 objects, 164 spanning |
 | C (6.1) | 16,384 | 3,584 | 12,800 | 12,800 / 12,800 | 16,384 / 16,384 | 6,400 / 3,200 / 3,200 | V1: 9,600 objects, 94 spanning |
+| J (5.15) | 16,384 | 4,281 | 12,103 | 12,103 / 12,103 | 16,384 / 16,384 | 6,051 / 3,026 / 3,026 | V1: 9,077 objects, 93 spanning |
 
 The encoding column does not count independent confirmations: an object with index 0 decodes to
 the same PFN and index under V1 and V2 (`((pfn << 23) | 0) << 1` equals `(pfn << 24) | 0`), so it
 verifies under whichever is tried first. Every huge object has index 0 (one object per zspage),
 and so does the first object of every other zspage; only objects with a nonzero index tell V1 and
 V2 apart. `tools/check_truth.py` records those (`encodings_index_above_0`): 6,042 of the 9,195
-objects on A, 6,078 of 9,214 on B and 6,268 of 9,600 on C, every one verified under the encoding
+objects on A, 6,078 of 9,214 on B, 6,268 of 9,600 on C and 5,929 of 9,077 on J, every one verified under the encoding
 the table names.
 
-Each page kind maps to the slot state it was designed to produce on all three kernels: text and
+Each page kind maps to the slot state it was designed to produce on all four kernels: text and
 half-zero pages are compressed, random pages are stored huge, and the repeated-pattern pages are
 same-filled. Swapped pages per device, all verified:
 
@@ -1066,13 +1069,14 @@ same-filled. Swapped pages per device, all verified:
 | A (6.8) | 4,137 / 4,137 | 4,049 / 4,049 | 4,074 / 4,074 |
 | B (7.0) | 4,187 / 4,187 | 4,155 / 4,155 | 3,943 / 3,943 |
 | C (6.1) | 4,096 / 4,096 | 4,608 / 4,608 | 4,096 / 4,096 |
+| J (5.15) | 4,032 / 4,032 | 4,074 / 4,074 | 3,997 / 3,997 |
 
 No swapped marker page was found in the swap cache on any sample, in agreement with pagemap: the
 marker was idle, and zram's single-user pages bypass the cache (section 2.2). The swap cache path
 is therefore exercised on real images only in its negative case (section 6.4).
 
-`linux.zram.Devices` equals the guest's `mm_stat` on every device of the four samples (same-filled
-pages, huge pages, compressed bytes and pool pages; on B and C also pages stored). For example, on
+`linux.zram.Devices` equals the guest's `mm_stat` on every device of the five samples A to D and J
+(same-filled pages, huge pages, compressed bytes and pool pages; on B, C and J also pages stored). For example, on
 B the three devices hold 1,049 / 1,038 / 984 same-filled pages and 5,904,064 / 5,882,851 /
 4,781,140 compressed bytes, as the guest reported.
 
@@ -1202,9 +1206,10 @@ a synthetic kernel built in a `BufferDataLayer` with `struct page` entries, zspa
 an object spanning two non-adjacent pages, a huge zspage and a same-filled slot, read through
 `ZramSwapLayer`, for nine synthetic kernel eras (5.15, 6.1, 6.8, 6.12, 6.14, 6.18 and 7.x, plus
 6.8 and 6.12 built with 46-bit physical addresses); the codec vectors of section 5.3; and
-real-kernel fixtures, raw slot and page bytes taken from a 6.8 image and from samples B and C. The 5.15 slot layout
-and the V3 encoding are covered only by these synthetic tests, and the supported-kernel table says
-so. The shmem and owner code of sections 4.9 and 4.10 has tests of its own: the XArray walker
+real-kernel fixtures, raw slot and page bytes taken from a 6.8 image and from samples B and C. The V3
+encoding is covered only by these synthetic tests, and the supported-kernel table says so; the
+5.15 slot layout, first covered the same way, has since been checked on a real image (sample J,
+section 6.3). The shmem and owner code of sections 4.9 and 4.10 has tests of its own: the XArray walker
 on hand-built nodes (single entries at the head, value and folio entries, retry and zero entries,
 sibling orders 1, 2 and 4 in a leaf, an order-9 entry in a shift-6 node, three levels, and corrupt
 trees: a node pointer at shift 0, a child at the wrong shift, an unreadable node) and the point
@@ -1282,7 +1287,7 @@ are a non-default case on Ubuntu, but one any administrator can switch on.
 ### 6.9 Results: slot owners and YARA over slots
 
 `tools/check_owners.py` runs `linux.zram.Slots -r json` once per image and checks every swapped
-truth page: on A, B and C, that its slot is attributed to the marker PID at the exact virtual
+truth page: on A, B, C and J, that its slot is attributed to the marker PID at the exact virtual
 address in `marker.json`; on the probes, to the probe file and page index; on both, that the
 slot's SHA-256 equals the fill-time hash and that its cgroup is the unit the workload ran in
 (`results/check_owners_*.json`).
@@ -1292,12 +1297,13 @@ slot's SHA-256 equals the fill-time hash and that its cgroup is the unit the wor
 | A (6.8) | **12,260 / 12,260** (PID 1396) | 12,260 | `/system.slice/zmarker.service` | process 14,848, swap header 3 | 50.5 s |
 | B (7.0) | **12,285 / 12,285** (PID 1411) | 12,285 | same | process 14,863, swap header 3 | 51.6 s |
 | C (6.1) | **12,800 / 12,800** (PID 633) | 12,800 | same | process 15,280, swap header 3 | 30.7 s |
+| J (5.15) | **12,103 / 12,103** (PID 1297) | 12,103 | same | process 14,720, swap header 3 | 43.2 s |
 | U3 probe 6.1 | **2,048 / 2,048** (file, index) | 2,048 | `/system.slice/u3probe.service` | shmem file 2,048, process 3,490, swap header 1, unattributed 1 | 26.9 s |
 | U3 probe 6.8 | **2,560 / 2,560** | 2,560 | same | shmem file 2,560, process 512, swap header 1 | 40.1 s |
 | U3 probe 7.0 | **3,363 / 3,363** | 3,363 | same | shmem file 3,363, process 2,036, swap header 1 | 41.4 s |
-| **Total** | **45,316 / 45,316** | 45,316 | | 59,012 of 59,013 used slots owned | |
+| **Total** | **57,419 / 57,419** | 57,419 | | 73,735 of 73,736 used slots owned | |
 
-Every used slot on the six images has an owner but one: slot 65,954 on the 6.1 probe, charged to
+Every used slot on the seven images has an owner but one: slot 65,954 on the 6.1 probe, charged to
 `u3probe.service`, is referenced by no PTE and no shmem XArray. A page between unmapping and the
 freeing of its slot would look like this; we have not verified that, and the plugin reports the
 slot as `unattributed` rather than guessing. No slot on these images has two owners (no swapped
@@ -1437,8 +1443,8 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   changes `MAX_POSSIBLE_PHYSMEM_BITS` from 52 to 46 and therefore the zsmalloc `obj` layout
   (section 2.4). The reader tries each of the three encodings with both 40 and 34 PFN bits, and
   the object header check selects the one that matches. The 34-bit variants are covered by
-  synthetic unit tests only (eras 6.8 and 6.12 built with 46-bit physical addresses); on all three
-  samples every object matched a 40-bit variant (section 6.3).
+  synthetic unit tests only (eras 6.8 and 6.12 built with 46-bit physical addresses); on all four
+  lab samples every object matched a 40-bit variant (section 6.3).
 - **32-bit and PAE kernels.** Different swap entry encoding; not supported.
 - **zswap.** zswap compresses pages in front of a disk swap device and keeps its own index of them,
   separate from any block device. It is a different structure from zram, and Richard and Case's
@@ -1446,10 +1452,10 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   extension, since the PTE side of this design is identical.
 - **Newest kernels.** From 7.0 the slot entry is a `handle` plus a union holding a 32-bit `flags`;
   from 7.3 zsmalloc uses the V3 `obj` encoding. The 7.0 slot entry, `zpdesc` and the swap table
-  have been run against a real image (sample B, section 6.3). The V3 encoding, the 7.1 swap table
-  with PFN entries and the 5.15 slot layout are covered only by synthetic tests.
+  have been run against a real image (sample B, section 6.3). The V3 encoding and the 7.1 swap table
+  with PFN entries are covered only by synthetic tests (the 5.15 slot layout ran on sample J).
 - **Recompression and writeback.** Covered only by synthetic tests: `CONFIG_ZRAM_MULTI_COMP` is
-  off in all three sample kernels and no sample has a backing device, so no slot carries a
+  off in all four lab sample kernels and no sample has a backing device, so no slot carries a
   recompression priority or is written back. Both are in the default kernel configuration of
   Fedora and Arch and enabled by default on ChromeOS (section 2.7), so an image from those systems
   exercises paths no real image has tested here.
@@ -1580,8 +1586,8 @@ The excerpts below are from sample D (`results/side_effects.json` and
   and in no page table; the shmem reader and the slot owner index find it and say whose it is.
 - **It builds on this community's own research.** Richard and Case set the goal in 2014 for zswap;
   this carries it to zram, the design distributions ship today, and to Volatility 3.
-- **Checked, not asserted.** 37,345 of 37,345 swapped pages, 9,579 of 9,579 shmem pages and 45,316
-  of 45,316 owners against ground truth recorded inside the guest; 37 of 37 stock plugins
+- **Checked, not asserted.** 49,448 of 49,448 swapped pages, 9,579 of 9,579 shmem pages and 57,419
+  of 57,419 owners against ground truth recorded inside the guest; 37 of 37 stock plugins
   unchanged on an image without zram; 789 tests; every number traced to a results file
   (Appendix B). What it cannot do is listed as plainly, in section 7.
 
@@ -1810,13 +1816,14 @@ assistance carry a `Co-Authored-By` trailer.
 All paths are in the repository; `results/` files are written by the scripts in `tools/`.
 
 - Abstract, 6.3, section 9: `results/check_truth_A-6.8.json`, `check_truth_B-7.0.0-43.json`,
-  `check_truth_C-6.1.json` (and the `.txt` files with the per-kind rows); the totals (37,345 swapped
-  pages, 49,152 marker pages, 28,009 objects) in `results/real_images.json` (`tools/real_images.py`).
+  `check_truth_C-6.1.json`, `check_truth_J-5.15.json` (and the `.txt` files with the per-kind rows); the
+  totals (49,448 swapped pages, 65,536 marker pages, 37,086 objects) and the per-sample resident pages
+  and slot states in `results/real_images.json` (`tools/real_images.py`).
 - 6.2 samples, sizes, SHA-256, sample D workload and per-process truth: `docs/samples.md`, the truth
   archives of the samples and `results/before_after.json`; compressed sizes in
   `results/samples_release.tsv`.
 - 6.3 `linux.zram.Devices` against `mm_stat`: `results/before_after.json` (A, D) and
-  `results/real_images.json` with `results/*.linux.zram.Devices.txt` (B, C).
+  `results/real_images.json` with `results/*.linux.zram.Devices.txt` (B, C, J).
 - 6.4 version-specific findings: section 6.4 itself and the tests and real-kernel fixtures in
   `tests/test_kernels_bc.py`.
 - 6.5: `results/before_after.json`, `before_after_develop.json`, `bash_rows_D.json`,
@@ -1834,8 +1841,9 @@ All paths are in the repository; `results/` files are written by the scripts in 
   probes' truth archives (`probe.json`, `truth.json`, `truth.after.json`, `summary.txt`,
   `thp_settings.txt`).
 - Abstract, 4.10, 6.9 and section 9 (owners): `results/check_owners_A-6.8.json`,
-  `check_owners_B-7.0.0-43.json`, `check_owners_C-6.1.json`, `check_owners_U3-probe-*.json`
-  (`tools/check_owners.py`); totals (45,316 pages, 59,013 used slots, 1 unattributed) in
+  `check_owners_B-7.0.0-43.json`, `check_owners_C-6.1.json`, `check_owners_J-5.15.json`,
+  `check_owners_U3-probe-*.json` (`tools/check_owners.py`); totals (57,419 pages, 73,736 used slots,
+  1 unattributed) in
   `results/u1u3_summary.json`. YARA: `results/check_yara_D-6.8.json` (`tools/check_yara.py`).
   Regression of section 6.9: `results/u1u3_regression.json`.
 - Abstract, 6.10 and every other statement about sample F: `results/fileless_F-fedora44.json`
