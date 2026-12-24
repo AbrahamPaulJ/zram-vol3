@@ -649,6 +649,25 @@ def _shmem_files(
         yield reader, shmem_file, sorted(pids_holding)
 
 
+# A file with more GiB of holes than this is listed with its counts, but neither hashed nor dumped.
+# .NET 7 and later keep a 2 TiB memfd per process ("doublemapper", MaxDoubleMappedSize in the
+# runtime's doublemapping.cpp), nearly all of it holes.
+_MAX_HOLES_GIB = 64
+
+
+def _rebuild(digest, handle_out, zeros: int, data: bytes = b"") -> None:
+    """Appends ``zeros`` zero bytes (at most 1 MiB at a time) and ``data`` to a rebuilt file."""
+    while zeros > 0:
+        piece = bytes(min(zeros, 1 << 20))
+        digest.update(piece)
+        if handle_out is not None:
+            handle_out.write(piece)
+        zeros -= len(piece)
+    digest.update(data)
+    if handle_out is not None:
+        handle_out.write(data)
+
+
 class ShmemFiles(interfaces.plugins.PluginInterface):
     """Lists tmpfs, /dev/shm, memfd, SysV shm and shared anonymous files with the pages the zram
     layer recovers from swap; --dump writes each file with its swapped pages filled in. Pages
@@ -689,7 +708,20 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
             digest = hashlib.sha256()
             handle_out = None
             file_output = absent()
-            if dump:
+            # From the inode's counters: known before the first page is read.
+            held = (shmem_file.nrpages or 0) + (shmem_file.swapped or 0)
+            sparse = (
+                shmem_file.npages - held
+            ) * kernel.PAGE_SIZE > _MAX_HOLES_GIB << 30
+            if sparse:
+                vollog.warning(
+                    "Shmem inode %#x (%s): more than %d GiB of holes; the file is listed, but "
+                    "neither hashed nor dumped",
+                    shmem_file.inode,
+                    shmem_file.path or "no path",
+                    _MAX_HOLES_GIB,
+                )
+            if dump and not sparse:
                 name = f"shmem.{shmem_file.inode:#x}.{shmem_file.name or 'noname'}.dmp"
                 handle_out = self.open(
                     interfaces.plugins.FileHandlerInterface.sanitize_filename(name)
@@ -709,32 +741,26 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
                         counts["resident"] += 1
                     if not page.readable:
                         counts["unreadable"] += page.count
-                    if page.source == shmem.SOURCE_INDEX:
-                        continue  # its zeros are written with the next gap or the tail
+                    if sparse or page.source == shmem.SOURCE_INDEX:
+                        continue  # a lost part: its zeros come with the next gap or the tail
                     start = page.index * kernel.PAGE_SIZE
-                    gap = bytes(start - position)
                     data = page.data if page.readable else bytes(kernel.PAGE_SIZE)
                     data = data[: max(0, size - start)]
-                    digest.update(gap)
-                    digest.update(data)
-                    if handle_out is not None:
-                        handle_out.write(gap)
-                        handle_out.write(data)
+                    _rebuild(digest, handle_out, start - position, data)
                     position = start + len(data)
-                tail = bytes(max(0, size - position))
-                digest.update(tail)
-                if handle_out is not None:
-                    handle_out.write(tail)
+                if not sparse:
+                    _rebuild(digest, handle_out, size - position)
             finally:
                 if handle_out is not None:
                     handle_out.close()
                     file_output = handle_out.preferred_filename
             holes = shmem_file.npages - counts["pages"]
-            sha = (
-                digest.hexdigest()
-                if not counts["unreadable"]
-                else renderers.UnreadableValue()
-            )
+            if sparse:
+                sha = absent()
+            elif counts["unreadable"]:
+                sha = renderers.UnreadableValue()
+            else:
+                sha = digest.hexdigest()
             identity = (
                 format_hints.Hex(shmem_file.superblock),
                 shmem_file.device,

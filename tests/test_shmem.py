@@ -690,6 +690,31 @@ def test_a_lost_root_loses_the_whole_file(torn, monkeypatch):
     assert list(reader.pages(shorter)) == []
 
 
+def test_a_huge_sparse_file_is_listed_but_not_rebuilt(monkeypatch, caplog):
+    """A 2 TiB memfd with one page (.NET keeps such a file per process): the counts are right, no
+    zeros are made for the holes, and the hash and the dump are "not applicable"."""
+    _, _, reader, _, names, _ = build_world()
+    describe = reader.describe
+
+    def huge(inode):
+        shmem_file = describe(inode)
+        if inode == names["memfd"]:
+            shmem_file.size = 2 << 40
+        return shmem_file
+
+    monkeypatch.setattr(reader, "describe", huge)
+    (row, other), dumps = run_plugin(
+        monkeypatch, zram_plugins.ShmemFiles, reader, [names["memfd"], names["b"]], True
+    )
+    counts = ("Pages", "Resident", "Swapped", "Recovered", "Unreadable", "Holes")
+    assert [row[name] for name in counts] == [1 << 29, 4, 2, 2, 0, (1 << 29) - 6]
+    for name in ("SHA-256", "File output"):
+        assert isinstance(row[name], renderers.NotApplicableValue)
+    assert "neither hashed nor dumped" in caplog.text
+    # The next file is rebuilt as always.
+    assert len(dumps) == 1 and other["SHA-256"] == hashlib.sha256(dumps[0]).hexdigest()
+
+
 def test_slots_of_a_lost_part_get_no_owner(caplog):
     """The owner index keeps the rest of the file and says that a part of it is missing."""
     _, _, reader, _, names, _ = build_world(torn="freed")
