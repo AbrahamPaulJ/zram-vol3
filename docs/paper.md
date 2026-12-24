@@ -18,11 +18,11 @@ pages of idle processes, and the output does not say so.
 This entry is a Volatility 3 translation layer and eight plugins. The layer makes swapped
 anonymous pages readable to every existing Linux plugin with no framework patch and no step beyond
 `-p`. The plugins also rebuild tmpfs, `/dev/shm` and memfd files whose pages were swapped, where
-fileless payloads are staged, and name the owner and memory cgroup of every zram slot. Richard and
-Case made compressed swap readable in Volatility 2 in 2014, for zswap; zram, zsmalloc, Volatility 3
-and the shmem and owner views are new here (section 3).
+fileless payloads are staged, and name the owner and memory cgroup of zram slots. Richard and
+Case made compressed swap readable in Volatility 2 in 2014, for zswap; this entry extends that to
+zram and zsmalloc in Volatility 3 and adds shmem file and slot owner views (section 3).
 
-Every result is checked against ground truth recorded inside the guest:
+Every recovery result is checked against ground truth recorded inside the guest:
 
 - On kernels 5.15, 6.1, 6.8 and 7.0, all 49,448 swapped marker pages (LZO-RLE, LZ4, Zstandard) decode to
   their fill-time SHA-256, and every swap entry equals the kernel's pagemap.
@@ -156,8 +156,8 @@ This work contributes:
    files whose pages were swapped: found from the shmem superblocks and `shmem_swaplist` (stock
    Volatility does not list memfds at all) and rebuilt page by page, including the 2 MiB swap
    entries of 7.0 (sections 4.9, 6.8 and 6.10).
-3. **Who owned each slot.** An owner index that attributes every used zram slot to a process and
-   virtual address or to a file and page index, with its memory cgroup, and YARA over every slot
+3. **Who owned each slot.** An owner index that traces used zram slots to a process and
+   virtual address or to a file and page index, with the memory cgroup, and YARA over every slot
    with those owners (sections 4.10 and 6.9).
 4. **A reader that does not guess.** Layouts from the ISF for kernels 5.15 to 7.x, every zsmalloc
    object verified against a kernel-written tag, a clean-room pure-Python LZO-RLE decoder, plugins
@@ -276,7 +276,7 @@ which is why the reader takes every flag value from the ISF rather than from a t
 
 The algorithm names live in `struct zram`: as `char compressor[]` up to Linux 6.1 and as
 `const char *comp_algs[]` (primary first; `ZRAM_MAX_COMPS` entries, 4 with
-`CONFIG_ZRAM_MULTI_COMP`, as on sample F's Fedora kernel, else 1, as on the Ubuntu sample kernels) from 6.2 (commit
+`CONFIG_ZRAM_MULTI_COMP`, as on sample F's Fedora kernel, else 1, as on samples A, B and D) from 6.2 (commit
 7ac07a26dea7, "zram: preparation for multi-zcomp support") [K-MULTICOMP].
 
 ### 2.4 zsmalloc
@@ -510,13 +510,13 @@ kernel layout changed, which is the problem section 5.1 addresses.
 
 **OpenLinuxAnalysisKit** [OLAK]. An open-source extension for crash (on GitHub since January 2024),
 which its documentation shows on arm64 Android kernel dumps under `crash-android`. Its `lp zram`
-command prints a range of a process's memory from zram; `lp shmem` does the same for a shared
+command prints a range of virtual addresses from zram; `lp shmem` does the same for a shared
 mapping whose pages were swapped (the documented example is a memfd, `memfd:jit-zygote-cache`);
 and `lp core --zram --shmem` writes a core file of one process with those pages filled in. Its
 commit log dates the zram decompressor (lz4, lzo) and the shmem command to March 2024. Reading
 shmem pages back from zram is therefore not new with this entry. The differences are of setting
-and reach: it works inside crash, not Volatility; its zram and shmem commands, as documented,
-start from one process and an address range; its README names no command that lists tmpfs or
+and reach: it works inside crash, not Volatility; its zram and shmem commands, in the documented
+examples, take a range of virtual addresses; its README names no command that lists tmpfs or
 memfd files which no process maps, or that names the owner of a zram slot; and it is shown on
 arm64, where this entry reads x86-64. We know it from its documentation and commit log only: we
 have not run it, and we have not read its source (GPL-3.0), so nothing here derives from it.
@@ -538,7 +538,7 @@ taken by live acquisition tools are frequently inconsistent and that this affect
 **Android memory forensics.** Android's documentation describes zram as the swap mechanism its
 memory management relies on [ANDROID-MEM]. We found no published paper that reads zram contents
 from an Android memory image (searches for zram, zsmalloc and compressed-swap forensics, 2026-12-11);
-the one tool we know of that does is OpenLinuxAnalysisKit (above), inside crash.
+the tools we know of that can are crash itself and its extension OpenLinuxAnalysisKit (both above).
 The closest is Arshad et al. [ARSHAD21], who analysed "storage, zram (swap partition), and memory"
 of rooted Android 10 phones after Tor sessions and found in zram "most of the websites/URLs and
 domain names we visited ... most of the search queries we performed, and clipboard content from
@@ -811,7 +811,10 @@ parent, and on an unreadable or inconsistent node drops only that subtree. Page 
 entry is `struct page` + *j*; page *j* of a value entry is read through the `ZramSwapLayer` of the
 entry's swap type at offset + *j*, which consults the swap cache first (section 4.4). A type
 without a zram layer is reported as disk swap (below `nr_swapfiles`) or as an unknown swap type; an
-empty index below `i_size` is a hole, written as zeros and counted. `--dump` writes resident and
+empty index below `i_size` is a hole, written as zeros and counted. The indices below a dropped
+subtree look empty to the reader too: they are counted as holes, and the file's SHA-256 is still
+printed, so on an image where a node of the file's XArray is unreadable the plugin cannot tell
+lost pages from holes (section 7.2). `--dump` writes resident and
 recovered pages in place and cuts the file at `i_size`.
 
 **Finding the files.** Every shmem superblock is on `super_blocks` with `s_type ==
@@ -1439,6 +1442,13 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   `is_valid()` and then raises `InvalidAddressException` on read. A plugin that tests `is_valid()`
   and reads without catching can meet an exception it did not expect; this never happened on the
   samples.
+- **A lost part of a shmem file's page index.** If an XArray node of a file's page cache cannot
+  be read (smear, or a physical range missing from the image), the walker drops the subtree below
+  it (section 4.9) and the plugins do not report that: `linux.zram.ShmemFiles` counts those
+  indices as holes and still prints a SHA-256 of the rebuilt file, `linux.zram.ShmemPages` does
+  not list them, and a slot owned only through them comes out unattributed. The 19 staged files
+  of the probes and the three of sample F were all read whole (every page equal to the guest's
+  record), so the samples do not show this case.
 - **Swap cache.** For pages that are both in the swap cache and in zram, the cached page is
   authoritative (section 2.2). The layer checks the swap cache before zram. Where the ISF has the
   `swapper_spaces` symbol (up to 6.17) it walks the XArray of the address space for the entry; where
@@ -1450,8 +1460,8 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   which is current unless the cached copy has since been modified (possible only for a page
   shared by several processes). On samples A, C and J the XArray was
   consulted for every swapped marker page and on B the swap table, with no hit in either case
-  (section 6.4). The only hits on a real image are the two swap cache slots of sample F (section
-  6.10), which are not scored; a page read from the swap cache and compared with guest truth is
+  (section 6.4). The only hits our checks have seen on a real image are the two swap cache slots
+  of sample F (section 6.10), which are not scored; a page read from the swap cache and compared with guest truth is
   covered by unit tests only. For zram, single-user pages bypass the swap
   cache entirely, so this case is limited to pages shared between processes or brought into the
   cache by swap readahead.
@@ -1889,3 +1899,11 @@ All paths are in the repository; `results/` files are written by the scripts in 
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
+- Age of the result files: all were written on 2026-12-11, while the code was still under review;
+  `git log -- results/<file>` names the commit of each. Those behind section 6.5
+  (`before_after.json`, `before_after_develop.json`, `bash_rows_D.json`, `side_effects.json`) and
+  `timings.tsv` date from commit `cdf5053`; 13 later commits touch `plugins/`, and those files were
+  not written again. Later checks: `timings_review_fixes.tsv` (the bash, YARA and pslist commands
+  on D and the Coverage command on A printed identical output before and after the review fixes)
+  and `peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits stock, 4,006 with
+  the final layer); the sample J files were written after the last change to `plugins/`.

@@ -36,7 +36,7 @@ the images.
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
 | `fileless_toy.yar` | the YARA rule used on sample F | 1,397 |
 | `SHA256SUMS` | SHA-256 of every file above | |
-| `SAMPLES.md`, `manifest.tsv`, `pack.log` | a copy of this page, the file list and the packing log; not in `SHA256SUMS` | |
+| `SAMPLES.md`, `manifest.tsv`, `pack.log` | a copy of this page as of the upload (where the two differ, this page is the current one), the file list and the packing log; not in `SHA256SUMS` | |
 
 Total: 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after

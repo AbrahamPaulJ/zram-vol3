@@ -5,15 +5,15 @@ RAM, on the zsmalloc allocator) readable to every existing Linux plugin. Without
 treats a page swapped to zram as missing; with it, the page is decompressed on demand and read like
 any resident page. No framework patch and no change to any plugin: only `-p zram-vol3/plugins`.
 It also reaches what no page table points at: **files in tmpfs, `/dev/shm` and memfds** (where
-fileless payloads are staged) whose pages were swapped to zram, and the **owner of every zram
-slot** (process and address, or file and page, plus its memory cgroup).
+fileless payloads are staged) whose pages were swapped to zram, and the **owners of the zram
+slots** (process and address, or file and page, plus the memory cgroup).
 
 Prior work: Richard and Case (DFRWS 2014) made compressed pages readable in Volatility 2 on Mac OS X
-and on Linux 3.11 zswap (LZO pages in zbud storage); they did not cover zram or zsmalloc. New here:
-zram on zsmalloc, Volatility 3, a layer transparent to every plugin across five kernel versions
-(5.15 to 7.0, each layout read from the image's own symbol file, so no list of supported builds),
-current compressors, tmpfs, `/dev/shm` and memfd recovery, and an owner for every slot ("Prior
-work" below).
+and on Linux 3.11 zswap (LZO pages in zbud storage); they did not cover zram or zsmalloc. This
+entry adds zram on zsmalloc in Volatility 3: a layer transparent to every plugin across five
+kernel versions (5.15 to 7.0, each layout read from the image's own symbol file, so no list of
+supported builds), current compressors, tmpfs, `/dev/shm` and memfd recovery, and slot owners
+("Prior work" below, with the other tools that read zram).
 
 Results (2026-12-11), on real memory images of kernels **5.15, 6.1, 6.8, 7.0** and **6.19** (stock
 Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
@@ -127,7 +127,7 @@ every output line (`results/side_effects.json`):
 
 | Image | Identical | Differ | What differs |
 |---|---|---|---|
-| a 6.8 image without zram (the kernel of sample D; `sample1` in the results file; not in the download set) | 37 of 37 | 0 | |
+| an image without zram (`sample1` in the results file; not in the download set) | 37 of 37 | 0 | |
 | sample D | 33 of 37 | 4 | lines added, none lost: `linux.bash.Bash` +15 rows (the recovered history); `linux.envars.Envars` +7 lines, the environment of `(sd-pam)` (PID 869), whose stack page is in zram; `linux.library_list.LibraryList` 78 lines stock, 313 with the layer. `linux.malware.malfind.Malfind` lists the same regions; 4 hexdump lines that stock shows as zeros now show the page's bytes |
 
 - The kernel layer keeps the class the framework chose: QEMU dumps get a plain `Intel32e` from the
@@ -157,12 +157,13 @@ layer above cannot reach it, and neither can stock Volatility:
 
 `linux.zram.ShmemFiles` lists every file on every shmem superblock (tmpfs mounts, `/dev/shm`,
 memfds, SysV shared memory, shared anonymous memory) with its holder PIDs, and `--dump` rebuilds
-the file from its resident pages and the pages decompressed from zram. A partial file is
-never passed off as whole: each row counts the pages that were resident, swapped, recovered and
-unreadable, and the holes (pages never allocated); `--dump` writes zeros for holes and unreadable
-pages, and the file's SHA-256 is printed only when no page was unreadable. `linux.zram.ShmemPages`
-gives the source of each page (resident, zram, swap cache, disk swap, unreadable) and its own
-SHA-256.
+the file from its resident pages and the pages decompressed from zram. Each row counts the pages
+that were resident, swapped, recovered and unreadable, and the holes (pages never allocated);
+`--dump` writes zeros for holes and unreadable pages, and the file's SHA-256 is withheld when a
+page could not be read. One limit: if part of the file's page index itself (an XArray node)
+cannot be read, as on a smeared image, the pages under it are counted as holes and a SHA-256 is
+still printed ("Still needs a real image"). `linux.zram.ShmemPages` gives the source of each
+page (resident, zram, swap cache, disk swap, unknown swap type, unreadable) and its own SHA-256.
 
 Evaluated on three probe images: a process in its own systemd unit writes six objects (a 2 MiB
 memfd, a memfd holding an ELF, a closed `/dev/shm` file, a file on a fresh tmpfs, a 4 MiB memfd and
@@ -401,6 +402,12 @@ Details: paper, "Version-specific findings".
   two `sshd-session` processes, as `fork` leaves a shared swapped page): `linux.zram.Slots` lists
   both owners of each, but no guest truth was recorded for them, so that path is exercised there
   and not scored.
+- An image on which part of a shmem file's page index cannot be read (smear, or a missing
+  physical range). The walker skips an unreadable XArray node and keeps the rest of the tree
+  (unit-tested), and the plugins do not report the skip: `linux.zram.ShmemFiles` counts the pages
+  below that node as holes and still prints the file's SHA-256, `linux.zram.ShmemPages` does not
+  list them, and a slot owned only through them comes out `unattributed`. The staged files of the
+  samples were all read whole (every page equal to the guest's record), so no sample shows this.
 - `linux.zram.YaraScan` scans each slot as its own page, so a string split across two swapped pages
   is missed (VmaYaraScan finds it; 0 such hits on sample D). Holder PIDs come from fd tables and
   mappings only.
@@ -434,6 +441,9 @@ machine, so `check_claims.py` run again afterwards reports the README's timings 
 test time of `repo_facts.py`, for one). These need no image: `check_claims.py`, `real_images.py`,
 `u1u3_summary.py` and the two commands for sample F (they read `results/` and the truth folders
 only), and `repo_facts.py` and `bench_codecs.py` (they measure the tests and the codecs again).
+Two commands need more than the download set: `side_effects.py` wants an image without zram of
+your own for its `sample1` rows (ours is not shipped), and `time_plugins.sh` fills the "Earlier"
+column only when the `plugins` folder of a checkout of commit `c66d276` is its last argument.
 
 ```
 python3 tools/check_claims.py
@@ -464,9 +474,22 @@ python3 tools/repo_facts.py results/repo_facts.json
 python3 tools/bench_codecs.py --json results/bench_codecs.json
 ```
 
-Three result files have no command above: `before_after_develop.json` is `before_after.py` run
-with a venv that holds `develop`, and `perf_review_fixes.json` and `timings_review_fixes.tsv`
-compare the code before and after the review fixes on one machine (paper, Appendix B).
+Some result files have no command above. `before_after_develop.json` is `before_after.py` run
+with a venv that holds `develop`; `perf_review_fixes.json` and `timings_review_fixes.tsv` compare
+the code before and after the review fixes on one machine; the `check_truth_*.txt` files are the
+printed output of `check_truth.py`, and the two `*.linux.swap.Areas.txt` files that of
+`linux.swap.Areas`; `check_truth_A.json` is an earlier run on A, `check_truth_zram-smoke-6.8.*`
+a run on an early test image that is not in the sample set, and `u1u3_regression.json` a
+regression run (paper, Appendix B).
+
+How old the result files are: all were written on 2026-12-11, while the code was still under
+review, and `git log -- results/<file>` names the commit of each. Sample D's table
+(`before_after.json`, `bash_rows_D.json`, `side_effects.json`) and `timings.tsv` date from commit
+`cdf5053`; 13 later commits touch `plugins/`, and those files were not written again. Later
+checks: `timings_review_fixes.tsv` (the bash, YARA and pslist commands on D and the Coverage
+command on A printed identical output before and after the review fixes) and
+`peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits stock, 4,006 with the
+final layer); the sample J files were written after the last change to `plugins/`.
 
 `tools/package_samples.sh` builds the download set for samples A to D and the three U3 probes (xz
 images, ISFs, truth archives, `SHA256SUMS`) and writes `results/samples_release.tsv`; F and J were
@@ -499,8 +522,8 @@ length 88, its lint set plus import order, bugbear and no prints).
 - **Core capability, not one more plugin**: every existing and future Linux plugin reads the
   recovered pages, with no framework patch; and the shmem reader and slot owners find evidence
   that is on no disk and in no page table.
-- **Checked, not asserted**: every result is scored against ground truth recorded inside the
-  guest, and every number here traces to `results/` or to a sample's truth archive. The full
+- **Checked, not asserted**: every recovery result is scored against ground truth recorded inside
+  the guest, and every number here traces to `results/` or to a sample's truth archive. The full
   argument is the last section of
   [`docs/paper.md`](docs/paper.md), "Why this entry should win"; it builds on Richard and Case
   (below).
@@ -511,7 +534,7 @@ Golden G. Richard III and Andrew Case, "In lieu of swap: Analyzing compressed RA
 Linux", DFRWS 2014, first made compressed memory readable to a memory forensics framework. Their
 Volatility 2 work decompressed Mac OS X's WKdm pages and, on Linux, zswap's LZO pages held in zbud
 storage (kernel 3.11), and set the goal that every plugin should see compressed pages transparently.
-This entry takes that idea and that goal from them. What is new here:
+This entry takes that idea and that goal from them. What it adds to their work:
 
 - **zram on zsmalloc**, the design Linux distributions adopted since: the zram slot table (whose flag
   and entry layouts changed several times), zsmalloc objects in three encodings, `zpdesc`, huge and
@@ -526,13 +549,14 @@ This entry takes that idea and that goal from them. What is new here:
 - **Current compressors**: LZO-RLE (the kernel default since 5.1, which general LZO libraries do
   not decode), LZ4 and Zstandard, plus a clean-room pure-Python LZO and LZO-RLE decoder.
 - **Memory no page table reaches**: tmpfs, `/dev/shm` and memfd files rebuilt from their swap
-  entries (including 7.0's 2 MiB entries), and an owner and cgroup for every zram slot, so YARA
-  over the whole device reports who held each hit.
+  entries (including 7.0's 2 MiB entries), and an index of the zram slots with each one's owner
+  and cgroup, so YARA over the whole device reports who held each hit.
 
 Outside Volatility, the crash utility reads zram pages in kernel crash dumps inside its
 interactive commands, and OpenLinuxAnalysisKit, a crash extension for Android (arm64) dumps, has
-commands that read a process's zram pages and its shared-memory pages swapped to zram (`lp zram`,
-`lp shmem`; from its documentation, we have not run it). See the paper's "Related work" for both
+commands that print a range of addresses from zram and from shared memory swapped to zram
+(`lp zram`, `lp shmem`; from its documentation, we have not run it). See the paper's "Related
+work" for both
 and for Windows compressed-memory work in Volatility.
 
 ## AI disclosure
