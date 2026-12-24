@@ -25,6 +25,7 @@ body { font-family: Georgia, 'Times New Roman', serif; font-size: 10.5pt; line-h
 h1 { font-size: 18pt; margin-bottom: 4pt; }
 h2 { font-size: 13.5pt; margin-top: 16pt; border-bottom: 1px solid #999; }
 h3 { font-size: 11.5pt; margin-top: 12pt; }
+h1, h2, h3 { break-after: avoid; }
 code { font-family: Consolas, 'Courier New', monospace; font-size: 8.8pt; }
 pre { background: #f4f4f4; padding: 6pt; font-size: 7.6pt; line-height: 1.25; white-space: pre-wrap;
       word-break: break-all; page-break-inside: avoid; }

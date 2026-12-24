@@ -535,8 +535,9 @@ served, not the files of one plugin; shmem files are listed from the superblocks
 unlinked files, SysV and shared anonymous memory are found without a name; zram slots are
 traced to their owners; and layouts come from the ISF, checked on kernels 5.15 to 7.0, where
 TmpfsRecover matches exact builds. It is stricter on one point: it accepts a hole only when the
-file's page counts agree, a check this entry does not make (section 7.2). We know it from its
-public documents only: we have not run it and have not read its code.
+file's page counts agree, a check this entry does not make; here a hole is an empty slot in a node
+that was read and belongs to the file (section 7.2). We know it from its public documents only: we
+have not run it and have not read its code.
 
 **Windows compressed memory.** Windows 10 added a compressed store for memory pages. Østerud
 decompressed such pages by brute force in a Volatility plugin, which placed second in the 2018
@@ -733,7 +734,7 @@ and write files only through `self.open()` under `--dump`.
 | `linux.zram.Slots` (2.0.0) | used zram slot, independent of processes | swap type, device, slot, state, algorithm, compressed size, handle, SHA-256; owner kind, PID, command, virtual address, inode, file, file page, cgroup (section 4.10); `--dump`, `--no-owners` |
 | `linux.zram.YaraScan` | YARA hit in a used slot, per owner | the stock `yarascan` options; the owner columns of `Slots`, with the hit's own virtual address for a process owner |
 | `linux.zram.ShmemFiles` (2.0.0) | regular file on any shmem superblock, plus a child row per further holder | superblock, mount point, inode, kind (tmpfs file, memfd, SysV shm, shared anonymous), path, unlinked, size, pages resident / swapped / recovered / in swap cache / unreadable, holes, on `shmem_swaplist`, holder PID, SHA-256 of the rebuilt file; `--dump`, `--pid`, `--path`, `--swapped` (section 4.9) |
-| `linux.zram.ShmemPages` (2.0.0) | page of those files | index, source (resident, zram, swap cache, disk swap, unreadable), XArray entry order, swap type and offset, PFN, SHA-256 |
+| `linux.zram.ShmemPages` (2.0.0) | page of those files, or lost part of a page index | index, source (resident, zram, swap cache, disk swap, unknown swap type, unreadable, index unreadable), XArray entry order, swap type and offset, PFN, SHA-256 |
 
 The counters of `linux.zram.Devices` are read from the device's own statistics in `struct zram`
 and from the zsmalloc pool, the same counters the kernel reports in `mm_stat`, so a comparison
@@ -811,7 +812,9 @@ pagemap reported every page of the fully swapped, mapped memfd as neither presen
 **Large entries.** A folio of order *n* occupies 2^*n* consecutive indices: the first holds the
 entry, the others hold *sibling* entries (internal entries `(slot << 2) | 2`) that point back to
 it, and an order-9 entry sits in a node of shift 6 with seven siblings. Resident large folios
-appear this way on every kernel. Swapped ones differ by version: on 6.1 and 6.8, `shmem_writepage`
+appear this way from 5.17 on [K-MULTIINDEX]; 5.15 and 5.16 store one order-0 entry per page, all
+pointing at the head page, so the page's place in the folio is its index minus the head's
+`page.index`. Swapped ones differ too: on 5.15, 6.1 and 6.8, `shmem_writepage`
 splits a large folio before swap-out, so every value entry has order 0; on 7.0, `shmem_writeout`
 swaps the folio whole when `CONFIG_THP_SWAP` is set (as on Ubuntu) and the folio does not cross
 `i_size`, leaving one value entry of the folio's order whose page *j* is at swap offset + *j*
@@ -823,16 +826,18 @@ inode ("Invalid cached page"), even for a resident huge file.
 
 **Walking.** The reader has its own XArray walker that yields (index, order, entry) for every
 canonical entry: it keeps value entries, folds sibling slots into the order of the entry they
-follow, skips retry and zero entries, checks that each child node's shift is one level below its
-parent, and on an unreadable or inconsistent node drops only that subtree. Page *j* of a folio
+follow and reads zero entries as empty. It checks that each child node's shift is one level below
+its parent and that each node's `array` field names the file's own XArray. The second check is for
+smear: the kernel zeroes the slots of a node it frees, so a stale pointer to one would read as 64
+empty slots. A node that is unreadable or fails a check loses only its own subtree, and the walker
+yields that range as *lost*. Page *j* of a folio
 entry is `struct page` + *j*; page *j* of a value entry is read through the `ZramSwapLayer` of the
 entry's swap type at offset + *j*, which consults the swap cache first (section 4.4). A type
-without a zram layer is reported as disk swap (below `nr_swapfiles`) or as an unknown swap type; an
-empty index below `i_size` is a hole, written as zeros and counted. The indices below a dropped
-subtree look empty to the reader too: they are counted as holes, and the file's SHA-256 is still
-printed, so on an image where a node of the file's XArray is unreadable the plugin cannot tell
-lost pages from holes (section 7.2). `--dump` writes resident and
-recovered pages in place and cuts the file at `i_size`.
+without a zram layer is reported as disk swap (below `nr_swapfiles`) or as an unknown swap type. An
+empty index below `i_size` is a hole, written as zeros and counted. The pages of a lost range are
+counted as unreadable, never as holes: the file's SHA-256 is withheld and a warning names the file
+(section 7.2). `--dump` writes resident and recovered pages in place, zeros for the rest, and cuts
+the file at `i_size`.
 
 **Finding the files.** Every shmem superblock is on `super_blocks` with `s_type ==
 &shmem_fs_type`; its `s_inodes` list holds every inode, resident or not. That includes the
@@ -1236,7 +1241,7 @@ them, 19.6 and 19.4 s, and 20.3 and 19.7 s, with identical output. Runs with Vol
 
 ### 6.7 Tests without images
 
-The unit suite has 789 tests, which pass in 10.8 s (`results/repo_facts.json`, fields
+The unit suite has 797 tests, which pass in 20.6 s (`results/repo_facts.json`, fields
 `tests_passed` and `tests_seconds`, written by `tools/repo_facts.py`; WSL 2, Python 3.12.3,
 Volatility 3 2.28.2); `ruff check` and `ruff format --check` are clean. The unit tests run
 without a memory image: swap
@@ -1260,7 +1265,9 @@ decode and a 7.1 table with a large folio, a shadow and the header slot); a
 synthetic kernel with three shmem superblocks and an ext4 one, in the 6.1, 6.8 and 7.0 layouts,
 holding tmpfs, memfd, SysV, shared anonymous and swap-list-only files, two files with inode number
 2 on different mounts, and every page source (resident, zram compressed, same-filled and huge,
-written back, empty slot, disk swap, non-swap type, swap cache, hole; 29 tests); and both
+written back, empty slot, disk swap, non-swap type, swap cache, hole), a page index that lost a
+node (unreadable, freed, reused) or its root, a large folio as 5.15 stores it, and a 2 TiB sparse
+file (37 tests); and both
 `swap_cgroup` layouts, `idr_base` 0 and 1, an IDR slot whose `mem_cgroup.id` disagrees (rejected),
 `mem_cgroup_ids`, two tasks sharing an `mm`, a copy-on-write slot with two owners, the owner
 fallbacks and every plugin's `VersionRequirement` on `ZramUtilities` (8 tests).
@@ -1460,12 +1467,19 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   and reads without catching can meet an exception it did not expect; this never happened on the
   samples.
 - **A lost part of a shmem file's page index.** If an XArray node of a file's page cache cannot
-  be read (smear, or a physical range missing from the image), the walker drops the subtree below
-  it (section 4.9) and the plugins do not report that: `linux.zram.ShmemFiles` counts those
-  indices as holes and still prints a SHA-256 of the rebuilt file, `linux.zram.ShmemPages` does
-  not list them, and a slot owned only through them comes out unattributed. The 19 staged files
-  of the probes and the three of sample F were all read whole (every page equal to the guest's
-  record), so the samples do not show this case.
+  be read (smear, or a physical range missing from the image), or was freed or reused while the
+  image was taken, the pages below it are unknown (section 4.9). `linux.zram.ShmemFiles` counts
+  them as unreadable, withholds the SHA-256 and warns; `linux.zram.ShmemPages` gives one row for the
+  range; a slot owned only through it comes out unattributed. This is unit-tested only: the 19
+  staged files of the probes and the three of sample F were all read whole (every page equal to the
+  guest's record), so the samples do not show this case. Three things still go unseen: a slot
+  overwritten inside an intact node; a file that its superblock's `s_inodes` list no longer reaches,
+  which is listed only if it is on `shmem_swaplist`; and a mismatch with the file's own page counts
+  (`nrpages`, `swapped`), which the reader does not compare with what it found.
+- **Sparse and reserved shmem pages.** A file with more than 64 GiB of holes is listed with its page
+  counts, but neither hashed nor written (.NET 7 and later keep a 2 TiB memfd per process, nearly
+  all of it holes [DOTNET-DM]). A page reserved with `fallocate` and never written reads as zeros on
+  the live system; the reader does not check its `PG_uptodate` flag and shows what the frame holds.
 - **Swap cache.** For pages that are both in the swap cache and in zram, the cached page is
   authoritative (section 2.2). The layer checks the swap cache before zram. Where the ISF has the
   `swapper_spaces` symbol (up to 6.17) it walks the XArray of the address space for the entry; where
@@ -1551,7 +1565,9 @@ Each item below has unit tests on a synthetic kernel, but no sample contains it:
 
 - a shmem page found in the swap cache (no probe page was in it);
 - SysV shared memory and shared anonymous memory with swapped pages;
-- shmem pages on a disk swap device, and written-back zram slots under a shmem file.
+- shmem pages on a disk swap device, and written-back zram slots under a shmem file;
+- a lost part of a shmem file's page index (section 7.2), and the page-by-page large folios of 5.15
+  (no shmem probe was run on that kernel).
 
 Fedora's `mem_cgroup_ids` (6.19), listed here before, has since met a real image: on the stock
 Fedora 44 sample F every slot of the staged files and of the payloads' buffers carries the cgroup
@@ -1647,7 +1663,7 @@ The excerpts below are from sample D unless noted (`results/side_effects.json` a
   this carries it to zram, the design distributions ship today, and to Volatility 3.
 - **Checked, not asserted.** 49,448 of 49,448 swapped pages, 9,579 of 9,579 shmem pages and 57,419
   of 57,419 owners against ground truth recorded inside the guest; 37 of 37 stock plugins
-  unchanged on an image without zram; 789 tests; every number traced to a results file or a
+  unchanged on an image without zram; 797 tests; every number traced to a results file or a
   sample's truth archive (Appendix B). What it cannot do is listed as plainly, in section 7.
 
 The same structure extends to zswap and, once Volatility 3 supports AArch64, to Android, where
@@ -1741,6 +1757,8 @@ Linux kernel sources:
 - [K-XARRAY] `include/linux/xarray.h` at v6.8 (value entries, sibling and node internal entries)
   and `include/linux/swapops.h` (`SWP_TYPE_SHIFT`).
   https://elixir.bootlin.com/linux/v6.8/source/include/linux/xarray.h
+- [K-MULTIINDEX] Matthew Wilcox. mm: Use multi-index entries in the page cache. Commit
+  6b24ca4a1a8d (first in v5.17); before it, `shmem_add_to_page_cache` at v5.15 and v5.16.
 - [K-SWAPCGROUP] `mm/swap_cgroup.c` at v6.8 and v7.0 (`swap_cgroup_ctrl`, the page-array and flat
   layouts). https://elixir.bootlin.com/linux/v7.0/source/mm/swap_cgroup.c
 - [K-SWAPCGROUP-RM] Kairui Song. mm/memcg: remove no longer used swap cgroup array. Commit
@@ -1786,6 +1804,9 @@ Other sources:
   the 2026 Volatility Plugin Contest); README, `docs/USAGE.md` and `docs/CONTEST.md` read
   2026-12-24 (repository created 2026-12-16).
   https://github.com/Tlaamz/TmpfsRecover
+- [DOTNET-DM] .NET runtime, `src/coreclr/minipal/Unix/doublemapping.cpp` at v7.0.0 and v9.0.0
+  (`MaxDoubleMappedSize`, `memfd_create("doublemapper")`).
+  https://github.com/dotnet/runtime/blob/v9.0.0/src/coreclr/minipal/Unix/doublemapping.cpp
 - [FLARE19] Blaine Stancill, Sebastian Vogl and Omar Sardar. Finding Evil in Windows 10 Compressed
   Memory, Part One: Volatility and Rekall Tools. FireEye (now Google Cloud) blog, 2019-07-25.
   https://cloud.google.com/blog/topics/threat-intelligence/finding-evil-in-windows-ten-compressed-memory-part-one
@@ -1920,11 +1941,14 @@ All paths are in the repository; `results/` files are written by the scripts in 
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
-- Age of the result files: all date from 2026-12-11 (commits: `git log -- results/<file>`). Those
-  of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13 commits that touch `plugins/`
-  came in after it, and those files were not written again. Later checks: a rerun of
-  `before_after.py` and `bash_rows.py` one plugin commit before the final code gave the same
-  counts (output not kept); `timings_review_fixes.tsv` (identical output of four timed commands
-  before and after the review fixes); `peak_memory_D-6.8.json` (the YARA rule over every process
-  of D: 70 hits stock, 4,006 with the final layer). The sample J files postdate the last change
-  to `plugins/`.
+- Age of the result files: all but `repo_facts.json` (2026-12-24) date from 2026-12-11 (commits:
+  `git log -- results/<file>`). Those of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13
+  commits that touch `plugins/` came in after it that day, and those files were not written again.
+  Later checks: a rerun of `before_after.py` and `bash_rows.py` one plugin commit before the last of
+  the 13 gave the same counts (output not kept); `timings_review_fixes.tsv` (identical output of four
+  timed commands before and after the review fixes); `peak_memory_D-6.8.json` (the YARA rule over
+  every process of D: 70 hits stock, 4,006 with the final layer). The sample J files postdate the 13.
+  Three more commits (2026-12-24: lost index parts, large folios on 5.15, very sparse files) change
+  the shmem reader, not the layer. Old and new code print the same on undamaged synthetic kernels,
+  but no memory image has been run through the new code yet: the shmem and owner results on images
+  are from the code before it.
