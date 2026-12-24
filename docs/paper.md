@@ -1902,8 +1902,11 @@ All paths are in the repository; `results/` files are written by the scripts in 
 - Age of the result files: all were written on 2026-12-11, while the code was still under review;
   `git log -- results/<file>` names the commit of each. Those behind section 6.5
   (`before_after.json`, `before_after_develop.json`, `bash_rows_D.json`, `side_effects.json`) and
-  `timings.tsv` date from commit `cdf5053`; 13 later commits touch `plugins/`, and those files were
-  not written again. Later checks: `timings_review_fixes.tsv` (the bash, YARA and pslist commands
-  on D and the Coverage command on A printed identical output before and after the review fixes)
-  and `peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits stock, 4,006 with
-  the final layer); the sample J files were written after the last change to `plugins/`.
+  `timings.tsv` date from commit `cdf5053`; 13 commits that touch `plugins/` came in after it, and
+  those files were not written again. Later checks: a rerun of `before_after.py` and
+  `bash_rows.py` from a fresh clone, one plugin commit before the final code, gave the same counts
+  (its output was not kept in `results/`); `timings_review_fixes.tsv` (the bash, YARA and pslist
+  commands on D and the Coverage command on A printed identical output before and after the
+  review fixes); and `peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits
+  stock, 4,006 with the final layer). The sample J files were written after the last change to
+  `plugins/`.
