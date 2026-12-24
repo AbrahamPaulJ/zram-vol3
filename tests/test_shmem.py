@@ -518,6 +518,36 @@ def test_multi_index_swap_entry_and_large_folio(world):
     ]
 
 
+def test_large_folio_of_a_kernel_before_multi_index_entries():
+    """Up to 5.16 every page of a large folio has its own entry, and all of them point at the head
+    page: the page is found through the head's ``index`` (``find_subpage``), not the entry."""
+    m = synthetic.Machine(synthetic.ERAS["5.15"])
+    w = World(m, "6.1")  # 5.15 has swaplist as a direct member too
+    sb = w.superblock(29)
+    pfns = [m.alloc_pfn() for _ in range(8)]
+    assert pfns == list(range(pfns[0], pfns[0] + 8))
+    for j, pfn in enumerate(pfns):
+        m.write_phys(pfn, 0, bytes([0x50 + j]) * 4096)
+    head = m.page_struct(pfns[0])
+    m.write_u64(head + 32, 64)  # page.index: the folio holds pages 64 to 71
+    single, foreign = m.alloc_pfn(), m.alloc_pfn()
+    m.write_u64(m.page_struct(single) + 32, 3)
+    m.write_u64(m.page_struct(foreign) + 32, 5000)  # by now a page of some other file
+    inode = w.inode(sb, 5, 72 * 4096, dentry=w.dentry("thp.bin"))
+    entries = [(3, 0, m.page_struct(single)), (4, 0, m.page_struct(foreign))]
+    # Page 64 is left out: the walk must not need the first page of the folio.
+    w.set_pages(inode, entries + [(64 + j, 0, head) for j in range(1, 8)])
+    w.finish(sb)
+    context, layer_name, table = m.build()
+    reader = shmem.ShmemReader(context, context.module(table, layer_name, offset=0))
+    pages = {page.index: page for page in reader.pages(reader.describe(inode))}
+    assert (pages[3].source, pages[3].pfn) == (shmem.SOURCE_RESIDENT, single)
+    assert (pages[4].source, pages[4].data) == (shmem.SOURCE_UNREADABLE, None)
+    for j in range(1, 8):
+        assert (pages[64 + j].order, pages[64 + j].pfn) == (0, pfns[j])
+        assert pages[64 + j].data == bytes([0x50 + j]) * 4096
+
+
 def test_disk_swap_and_non_swap_types(world):
     _, _, reader, _, names, _ = world
     pages = list(reader.pages(reader.describe(names["hidden"])))

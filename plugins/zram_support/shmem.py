@@ -11,10 +11,12 @@ reads "none" for every page of a fully swapped, mapped memfd). So only the inode
 these pages. Per kernel (paper section 4.9):
 
 * the value entry is ``xa_mk_value(swp_entry.val)``: type in the top 5 of 63 bits, offset below;
-* 6.1 and 6.8 split a large shmem folio before swap-out (order-0 entries only); 7.0 with
+* 5.15 to 6.8 split a large shmem folio before swap-out (order-0 entries only); 7.0 with
   ``CONFIG_THP_SWAP`` swaps it whole: one value entry of the folio's order at the aligned index,
   page ``j`` at swap offset + ``j``;
-* resident folios of any order: page ``j`` is ``struct page`` + ``j`` (vmemmap is contiguous);
+* resident folios of any order: page ``j`` is ``struct page`` + ``j`` (vmemmap is contiguous). From
+  5.17 a large folio is one entry of its order; 5.15 and 5.16 store one order-0 entry per page, all
+  pointing at the head page, so ``j`` comes from the head's ``index`` (as in ``find_subpage``);
 * inodes that hold swap are on ``shmem_swaplist`` (``shmem_inode_info.swaplist``, inside an
   anonymous union from 6.8); all shmem inodes are on their superblock's ``s_inodes`` list, and the
   shmem superblocks are those with ``s_type == &shmem_fs_type``, including the internal mount
@@ -63,6 +65,10 @@ _MAX_DEPTH = 64
 _MAX_LIST = 1 << 20
 # The fd table size bound LinuxUtilities.files_descriptors_for_process applies (corruption check).
 _MAX_FDS = 500000
+# First kernel with multi-index page cache entries (commit 6b24ca4a1a8d), and the pages of the only
+# large folio shmem makes on x86-64 before it (HPAGE_PMD_NR).
+_MULTI_INDEX_SINCE = (5, 17)
+_HPAGE_PMD_NR = 512
 # include/linux/kdev_t.h: MINORBITS 20, MINORMASK (1 << MINORBITS) - 1.
 MINORBITS = 20
 
@@ -168,7 +174,15 @@ class ShmemReader:
         self.physical = self.layer.config["memory_layer"]
         self.walker = xarray.XArrayWalker(module)
         self.vmemmap = zram.vmemmap_start(module)
-        self.page_struct_size = module.get_type("page").size
+        page_type = module.get_type("page")
+        self.page_struct_size = page_type.size
+        # Offset of page.index, only where the page's place in its folio has to come from it.
+        self._head_index = None
+        version = kernel.module_version(
+            module, self.layer.config.get("kernel_banner", None)
+        )
+        if version is not None and version < _MULTI_INDEX_SINCE:
+            self._head_index = member_offset(context, page_type, "index")
         self.mount_points = mount_points or {}
         self._nr_swapfiles = self.layer.config.get("nr_swapfiles", None)
         inode_type = module.get_type("inode")
@@ -502,6 +516,18 @@ class ShmemReader:
             return ShmemPage(
                 index, SOURCE_UNREADABLE, order, error=f"not a struct page: {folio:#x}"
             )
+        if self._head_index is not None:
+            try:
+                j = index - self._ptr(folio + self._head_index)
+            except exceptions.InvalidAddressException as excp:
+                return ShmemPage(index, SOURCE_UNREADABLE, order, error=str(excp))
+            if not 0 <= j < _HPAGE_PMD_NR:
+                return ShmemPage(
+                    index,
+                    SOURCE_UNREADABLE,
+                    order,
+                    error=f"struct page {folio:#x} is now page {index - j} of a file",
+                )
         pfn = delta // self.page_struct_size + j
         data = None
         if read:
