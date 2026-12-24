@@ -830,7 +830,8 @@ follow and reads zero entries as empty. It checks that each child node's shift i
 its parent and that each node's `array` field names the file's own XArray. The second check is for
 smear: the kernel zeroes the slots of a node it frees, so a stale pointer to one would read as 64
 empty slots. A node that is unreadable or fails a check loses only its own subtree, and the walker
-yields that range as *lost*. Page *j* of a folio
+yields that range as *lost*. So are sibling slots beyond a power of two: the kernel writes an entry's
+slots one by one, and an image can catch it half way. Page *j* of a folio
 entry is `struct page` + *j*; page *j* of a value entry is read through the `ZramSwapLayer` of the
 entry's swap type at offset + *j*, which consults the swap cache first (section 4.4). A type
 without a zram layer is reported as disk swap (below `nr_swapfiles`) or as an unknown swap type. An
@@ -1241,7 +1242,7 @@ them, 19.6 and 19.4 s, and 20.3 and 19.7 s, with identical output. Runs with Vol
 
 ### 6.7 Tests without images
 
-The unit suite has 797 tests, which pass in 20.6 s (`results/repo_facts.json`, fields
+The unit suite has 806 tests, which pass in 15.6 s (`results/repo_facts.json`, fields
 `tests_passed` and `tests_seconds`, written by `tools/repo_facts.py`; WSL 2, Python 3.12.3,
 Volatility 3 2.28.2); `ruff check` and `ruff format --check` are clean. The unit tests run
 without a memory image: swap
@@ -1257,9 +1258,9 @@ encoding is covered only by these synthetic tests, and the supported-kernel tabl
 section 6.3). The shmem and owner code of sections 4.9 and 4.10 has tests of its own: the XArray walker
 on hand-built nodes (single entries at the head, value and folio entries, retry and zero entries,
 sibling orders 1, 2 and 4 in a leaf, an order-9 entry in a shift-6 node, three levels, and corrupt
-trees: a node pointer at shift 0, a child at the wrong shift, an unreadable node) and the point
+trees: a node pointer at shift 0, a child at the wrong shift, an unreadable node, a half-written sibling run) and the point
 lookup used for the swap cache (siblings resolved, retry and zero entries empty, corrupt trees;
-12 tests in all); the swap cache itself (retry and zero entries in a real XArray, a folio whose
+20 tests in all); the swap cache itself (retry and zero entries in a real XArray, a folio whose
 `PG_uptodate` is clear on all three schemes, an ISF without `enum pageflags`, the 7.1 PFN entry
 decode and a 7.1 table with a large folio, a shadow and the header slot); a
 synthetic kernel with three shmem superblocks and an ext4 one, in the 6.1, 6.8 and 7.0 layouts,
@@ -1267,7 +1268,7 @@ holding tmpfs, memfd, SysV, shared anonymous and swap-list-only files, two files
 2 on different mounts, and every page source (resident, zram compressed, same-filled and huge,
 written back, empty slot, disk swap, non-swap type, swap cache, hole), a page index that lost a
 node (unreadable, freed, reused) or its root, a large folio as 5.15 stores it, and a 2 TiB sparse
-file (37 tests); and both
+file (38 tests); and both
 `swap_cgroup` layouts, `idr_base` 0 and 1, an IDR slot whose `mem_cgroup.id` disagrees (rejected),
 `mem_cgroup_ids`, two tasks sharing an `mm`, a copy-on-write slot with two owners, the owner
 fallbacks and every plugin's `VersionRequirement` on `ZramUtilities` (8 tests).
@@ -1472,8 +1473,11 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   them as unreadable, withholds the SHA-256 and warns; `linux.zram.ShmemPages` gives one row for the
   range; a slot owned only through it comes out unattributed. This is unit-tested only: the 19
   staged files of the probes and the three of sample F were all read whole (every page equal to the
-  guest's record), so the samples do not show this case. Three things still go unseen: a slot
-  overwritten inside an intact node; a file that its superblock's `s_inodes` list no longer reaches,
+  guest's record), so the samples do not show this case. Four things still go unseen: a slot
+  overwritten inside an intact node, or still empty because the kernel had written only 1, 2, 4, ...
+  slots of a large entry; a resident page whose frame was reused after the index was copied (the
+  reader does not compare the page's `mapping` with the file; on 5.15 the head's `index` gives some
+  of these away); a file that its superblock's `s_inodes` list no longer reaches,
   which is listed only if it is on `shmem_swaplist`; and a mismatch with the file's own page counts
   (`nrpages`, `swapped`), which the reader does not compare with what it found.
 - **Sparse and reserved shmem pages.** A file with more than 64 GiB of holes is listed with its page
@@ -1663,7 +1667,7 @@ The excerpts below are from sample D unless noted (`results/side_effects.json` a
   this carries it to zram, the design distributions ship today, and to Volatility 3.
 - **Checked, not asserted.** 49,448 of 49,448 swapped pages, 9,579 of 9,579 shmem pages and 57,419
   of 57,419 owners against ground truth recorded inside the guest; 37 of 37 stock plugins
-  unchanged on an image without zram; 797 tests; every number traced to a results file or a
+  unchanged on an image without zram; 806 tests; every number traced to a results file or a
   sample's truth archive (Appendix B). What it cannot do is listed as plainly, in section 7.
 
 The same structure extends to zswap and, once Volatility 3 supports AArch64, to Android, where
@@ -1941,14 +1945,14 @@ All paths are in the repository; `results/` files are written by the scripts in 
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
-- Age of the result files: all but `repo_facts.json` (2026-12-24) date from 2026-12-11 (commits:
+- Age of the result files: all but `repo_facts.json` (2026-12-25) date from 2026-12-11 (commits:
   `git log -- results/<file>`). Those of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13
   commits that touch `plugins/` came in after it that day, and those files were not written again.
   Later checks: a rerun of `before_after.py` and `bash_rows.py` one plugin commit before the last of
   the 13 gave the same counts (output not kept); `timings_review_fixes.tsv` (identical output of four
   timed commands before and after the review fixes); `peak_memory_D-6.8.json` (the YARA rule over
   every process of D: 70 hits stock, 4,006 with the final layer). The sample J files postdate the 13.
-  Three more commits (2026-12-24: lost index parts, large folios on 5.15, very sparse files) change
+  Four more commits (2026-12-24 and 25: lost index parts, large folios on 5.15, very sparse files) change
   the shmem reader, not the layer. Old and new code print the same on undamaged synthetic kernels,
   but no memory image has been run through the new code yet: the shmem and owner results on images
   are from the code before it.

@@ -487,7 +487,7 @@ printed output of `check_truth.py`, and the two `*.linux.swap.Areas.txt` files t
 a run on an early test image that is not in the sample set, and `u1u3_regression.json` a
 regression run (paper, Appendix B).
 
-How old the result files are: `repo_facts.json` is from 2026-12-24; all others were written on
+How old the result files are: `repo_facts.json` is from 2026-12-25; all others were written on
 2026-12-11, while the code was still under review, and `git log -- results/<file>` names the commit
 of each. Sample D's table (`before_after.json`, `bash_rows_D.json`, `side_effects.json`) and
 `timings.tsv` date from commit `cdf5053`; 13 commits that touch `plugins/` came in after it that
@@ -498,8 +498,8 @@ commands on D and the Coverage command on A printed identical output before and 
 fixes); and `peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits stock, 4,006
 with the final layer). The sample J files were written after the last of the 13.
 
-Three more commits touch `plugins/` (2026-12-24): lost parts of a shmem file's page index, large
-folios on 5.15, very sparse files. They change `ShmemFiles`, `ShmemPages` and the shmem part of the
+Four more commits touch `plugins/` (2026-12-24 and 25): lost parts of a shmem file's page index
+(two), large folios on 5.15, very sparse files. They change `ShmemFiles`, `ShmemPages` and the shmem part of the
 slot owner index, not the layer. Old and new code print the same on undamaged synthetic kernels,
 byte for byte, but no memory image has been run through the new code yet: the shmem and owner
 results on images are from the code before it.
@@ -511,18 +511,18 @@ added to the set by hand afterwards. `tools/render_paper.py` renders `docs/paper
 
 ## Tests
 
-`python -m pytest` (no image needed): 797 tests, all passing in 20.6 s (`results/repo_facts.json`,
+`python -m pytest` (no image needed): 806 tests, all passing in 15.6 s (`results/repo_facts.json`,
 fields `tests_passed` and `tests_seconds`; WSL 2, Python 3.12.3, Volatility 3 2.28.2; on Windows
-with Python 3.11 the same 797 pass). They cover the codecs (vectors from real
+with Python 3.11 the same 806 pass). They cover the codecs (vectors from real
 compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
 encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the
 automagic, `--save-config` reload and the swap cache (XArray, large folios, retry and zero
 entries, a folio not yet `PG_uptodate`, the 7.1 PFN table) on a synthetic kernel
 with real page tables, and raw slot and page bytes taken from real 6.8, 7.0 and 6.1 images. For
 the shmem and owner code: the XArray walker (value and folio entries, sibling orders, three
-levels, corrupt nodes, and the point lookup; 12 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
+levels, corrupt nodes, half-written entries, and the point lookup; 20 tests), a synthetic kernel with tmpfs, memfd, SysV and shared anonymous
 files in the three `shmem_inode_info` layouts, every page source, lost parts of a page index, a
-large folio as 5.15 stores it and a 2 TiB sparse file (37), and both `swap_cgroup`
+large folio as 5.15 stores it and a 2 TiB sparse file (38), and both `swap_cgroup`
 layouts, the cgroup id maps, the process owner index and the plugins' requirement on
 `ZramUtilities` (8).
 `ruff check` and `ruff format --check` are clean under upstream volatility3's settings (line
