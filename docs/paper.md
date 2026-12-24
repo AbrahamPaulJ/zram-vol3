@@ -521,6 +521,23 @@ memfd files which no process maps, or that names the owner of a zram slot; and i
 arm64, where this entry reads x86-64. We know it from its documentation and commit log only: we
 have not run it, and we have not read its source (GPL-3.0), so nothing here derives from it.
 
+**TmpfsRecover** [TMPFSR] (concurrent work). Another entry to the 2026 contest, public since
+2026-12-16, which we first saw on 2026-12-24, after the results of this paper (2026-12-11). As
+its documentation describes it, it is a Volatility 3 plugin that recovers named files from
+tmpfs: it walks linked regular files under reachable tmpfs mounts, reports for each byte range
+where the bytes came from (resident page, hole, swap cache, zram) and withholds the whole-file
+hash when bytes are missing. It decodes zram on five exact kernel builds, identified by banner
+and build ID (one Debian 6.1 build and four 6.12 builds of Debian, Alpine and AlmaLinux); on
+any other kernel it keeps to resident pages and holes. The two entries overlap on one case: a
+named tmpfs file whose pages are in zram. They differ in where the decoding sits and in reach.
+Here zram is decoded in a translation layer, so process memory and every existing plugin are
+served, not the files of one plugin; shmem files are listed from the superblocks, so memfds,
+unlinked files, SysV and shared anonymous memory are found without a name; zram slots are
+traced to their owners; and layouts come from the ISF, checked on kernels 5.15 to 7.0, where
+TmpfsRecover matches exact builds. It is stricter on one point: it accepts a hole only when the
+file's page counts agree, a check this entry does not make (section 7.2). We know it from its
+public documents only: we have not run it and have not read its code.
+
 **Windows compressed memory.** Windows 10 added a compressed store for memory pages. Østerud
 decompressed such pages by brute force in a Volatility plugin, which placed second in the 2018
 Volatility Plugin Contest [VPC18]. Stancill, Vogl and Sardar (FireEye FLARE) reverse engineered the
@@ -1765,6 +1782,10 @@ Other sources:
   commit log read 2026-12-24 (first commits under `zram/` and `shmem/`: 2024-03-26 and
   2024-03-27). GPL-3.0.
   https://github.com/Penguin38/OpenLinuxAnalysisKit
+- [TMPFSR] Vu Bao Tri Lam. TmpfsRecover, a Volatility 3 plugin for named tmpfs files (an entry to
+  the 2026 Volatility Plugin Contest); README, `docs/USAGE.md` and `docs/CONTEST.md` read
+  2026-12-24 (repository created 2026-12-16).
+  https://github.com/Tlaamz/TmpfsRecover
 - [FLARE19] Blaine Stancill, Sebastian Vogl and Omar Sardar. Finding Evil in Windows 10 Compressed
   Memory, Part One: Volatility and Rekall Tools. FireEye (now Google Cloud) blog, 2019-07-25.
   https://cloud.google.com/blog/topics/threat-intelligence/finding-evil-in-windows-ten-compressed-memory-part-one
@@ -1899,14 +1920,11 @@ All paths are in the repository; `results/` files are written by the scripts in 
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
-- Age of the result files: all were written on 2026-12-11, while the code was still under review;
-  `git log -- results/<file>` names the commit of each. Those behind section 6.5
-  (`before_after.json`, `before_after_develop.json`, `bash_rows_D.json`, `side_effects.json`) and
-  `timings.tsv` date from commit `cdf5053`; 13 commits that touch `plugins/` came in after it, and
-  those files were not written again. Later checks: a rerun of `before_after.py` and
-  `bash_rows.py` from a fresh clone, one plugin commit before the final code, gave the same counts
-  (its output was not kept in `results/`); `timings_review_fixes.tsv` (the bash, YARA and pslist
-  commands on D and the Coverage command on A printed identical output before and after the
-  review fixes); and `peak_memory_D-6.8.json` (the YARA rule over every process of D: 70 hits
-  stock, 4,006 with the final layer). The sample J files were written after the last change to
-  `plugins/`.
+- Age of the result files: all date from 2026-12-11 (commits: `git log -- results/<file>`). Those
+  of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13 commits that touch `plugins/`
+  came in after it, and those files were not written again. Later checks: a rerun of
+  `before_after.py` and `bash_rows.py` one plugin commit before the final code gave the same
+  counts (output not kept); `timings_review_fixes.tsv` (identical output of four timed commands
+  before and after the review fixes); `peak_memory_D-6.8.json` (the YARA rule over every process
+  of D: 70 hits stock, 4,006 with the final layer). The sample J files postdate the last change
+  to `plugins/`.

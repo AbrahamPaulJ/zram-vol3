@@ -561,6 +561,15 @@ commands that print a range of addresses from zram and from shared memory swappe
 work" for both
 and for Windows compressed-memory work in Volatility.
 
+Concurrent work: TmpfsRecover, another entry to this year's contest (public since 2026-12-16; we
+know it from its documentation only, read 2026-12-24), is a Volatility 3 plugin that recovers
+named tmpfs files and shows where each byte range came from, with zram decoding for a fixed list
+of kernel builds. The two overlap on a named tmpfs file whose pages are in zram. This entry
+decodes zram in a layer, so process memory and every existing plugin are served as well; it
+lists memfds and unlinked files; it names slot owners; and it reads layouts from the image's
+symbol file. TmpfsRecover in turn is stricter about holes: it accepts one only when the file's
+page counts agree, a check this entry does not make (paper, "Related work").
+
 ## AI disclosure
 
 This entry was developed with Claude Code (Anthropic) as a coding and writing assistant. It helped
