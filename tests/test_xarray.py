@@ -86,6 +86,18 @@ def test_small_multi_index_entries_use_siblings_in_a_leaf(order):
     assert found == [(8, order, value), (8 + (1 << order), 0, FOLIO)]
 
 
+@pytest.mark.parametrize("shift", [0, 6])
+@pytest.mark.parametrize("run, covered", [(3, 2), (5, 4), (6, 4), (7, 4)])
+def test_the_rest_of_a_half_written_run_is_lost(run, covered, shift):
+    """xas_store writes an entry and then its siblings one by one: a run of slots that is no power
+    of two was caught half way. A sibling never reads as empty (xas_descend)."""
+    value = xarray.make_swap_entry(0, 100)
+    slots = {8: value, **{8 + j: sibling(8) for j in range(1, run)}}
+    found, lost = walk(NODE + 2, {NODE: (shift, slots)})
+    assert found == [(8 << shift, shift + covered.bit_length() - 1, value)]
+    assert lost == [((8 + j) << shift, shift) for j in range(covered, run)]
+
+
 def test_order9_entry_in_a_shift6_node_and_a_deeper_leaf():
     """7.0: a 2 MiB shmem folio swapped whole is one value entry of order 9 (8 slots of 64)."""
     leaf = NODE + 0x1000

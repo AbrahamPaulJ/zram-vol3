@@ -379,6 +379,9 @@ def build_world(layout="6.8", era="6.8", cached_slot=None, torn=None):
             m.write_u64(leaves[1] + 40, 0)
         elif torn == "reused":
             m.write_u64(leaves[1] + 16, a + 376 + 8)
+        elif torn == "half-written":  # 3 of the 4 slots of an order-2 entry at page 64
+            for slot, entry in enumerate((swap(1), 2, 2)):
+                m.write_u64(leaves[1] + 40 + 8 * slot, entry)
         elif torn == "root":
             m.write_u64(inode + 376 + 8 + 8, outside + 2)
         else:
@@ -672,6 +675,18 @@ def test_a_lost_index_node_is_not_a_hole(torn, monkeypatch, caplog):
         (0, "zram", 0),
     ]
     assert isinstance(rows[1]["SHA-256"], renderers.UnreadableValue)
+
+
+def test_a_half_written_large_entry_gives_no_hash(monkeypatch, caplog):
+    """Three of an entry's four slots are written: two pages are read, the third is unknown."""
+    _, _, reader, _, names, _ = build_world(torn="half-written")
+    (row,), _ = run_plugin(
+        monkeypatch, zram_plugins.ShmemFiles, reader, [names["torn"]]
+    )
+    counts = ("Pages", "Recovered", "Unreadable", "Holes")
+    assert [row[name] for name in counts] == [130, 4, 1, 125]
+    assert isinstance(row["SHA-256"], renderers.UnreadableValue)
+    assert "1 part(s) of its page index" in caplog.text
 
 
 @pytest.mark.parametrize("torn", ["root", "no mapping"])

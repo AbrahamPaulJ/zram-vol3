@@ -274,6 +274,8 @@ def _walk_node(
         sibling = (i << 2) | 2
         while i + 1 + siblings < chunk_size and slots[i + 1 + siblings] == sibling:
             siblings += 1
-        order = shift + (siblings + 1).bit_length() - 1
-        yield Entry(base + (i << shift), order, entry)
-        i += 1 + siblings
+        # An entry fills a power of two of slots. An image can catch the kernel while it writes
+        # them one by one (xas_store, xas_split): the siblings too many are then lost, as above.
+        order = (siblings + 1).bit_length() - 1
+        yield Entry(base + (i << shift), shift + order, entry)
+        i += 1 << order
