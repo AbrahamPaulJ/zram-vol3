@@ -23,12 +23,16 @@ these pages. Per kernel (paper section 4.9):
 
 Swapped pages are read through the kernel layer's zram swap layers (``ZramSwapLayer.page``), which
 check the swap cache first, as the kernel does.
+
+A page is a hole only if its slot in the XArray was read and is empty. Where a part of the XArray
+cannot be read or does not belong to the file, one :class:`ShmemPage` with ``SOURCE_INDEX`` stands
+for all the pages it covers, so no caller can take them for holes.
 """
 
 import dataclasses
 import logging
 import stat
-from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Set, Tuple, Union
 
 from volatility3.framework import constants, exceptions, interfaces
 from volatility3.framework.objects import templates, utility
@@ -42,6 +46,7 @@ SOURCE_ZRAM = "zram"
 SOURCE_SWAP_CACHE = "swap cache"
 SOURCE_DISK = "disk swap"
 SOURCE_UNREADABLE = "unreadable"
+SOURCE_INDEX = "index unreadable"
 SOURCE_NOT_SWAP = "unknown swap type"
 
 KIND_TMPFS = "tmpfs file"
@@ -122,7 +127,8 @@ class ShmemFile:
 
 @dataclasses.dataclass(frozen=True)
 class ShmemPage:
-    """One page of a shmem file as the XArray describes it."""
+    """One page of a shmem file as the XArray describes it, or (``SOURCE_INDEX``) the ``count``
+    pages from ``index`` on whose part of the XArray could not be read."""
 
     index: int
     source: str
@@ -132,6 +138,7 @@ class ShmemPage:
     pfn: Optional[int] = None
     data: Optional[bytes] = None
     error: Optional[str] = None
+    count: int = 1
 
     @property
     def swapped(self) -> bool:
@@ -407,21 +414,49 @@ class ShmemReader:
 
     # Pages
 
-    def entries(self, shmem_file: ShmemFile) -> Iterator[xarray.Entry]:
-        """Canonical XArray entries of the file's page cache."""
-        inode = self.module.object(
-            "inode", offset=shmem_file.inode & self._mask, absolute=True
-        )
-        mapping = int(inode.i_mapping)
-        if not mapping:
-            return iter(())
-        return self.walker.entries_at(mapping + self._i_pages)
+    def entries(
+        self, shmem_file: ShmemFile
+    ) -> Iterator[Union[xarray.Entry, xarray.Lost]]:
+        """XArray entries of the file's page cache below ``i_size``, in index order, with a
+        :class:`.xarray.Lost` for each part that could not be read. One warning per file says
+        how many there were."""
+        try:
+            inode = self.module.object(
+                "inode", offset=shmem_file.inode & self._mask, absolute=True
+            )
+            mapping = int(inode.i_mapping)
+        except exceptions.InvalidAddressException as excp:
+            found = iter([xarray.Lost(0, None, f"i_mapping: {excp}")])
+        else:
+            found = self.walker.entries_at(mapping + self._i_pages)
+        limit = shmem_file.npages
+        lost = 0
+        for entry in found:
+            if entry.index >= limit:
+                break
+            if isinstance(entry, xarray.Lost):
+                lost += 1
+                vollog.debug(
+                    "inode %#x: page index lost from %d on: %s",
+                    shmem_file.inode,
+                    entry.index,
+                    entry.reason,
+                )
+            yield entry
+        if lost:
+            vollog.warning(
+                "Shmem inode %#x (%s): %d part(s) of its page index could not be read; the "
+                "pages there are unknown, not holes",
+                shmem_file.inode,
+                shmem_file.path or "no path",
+                lost,
+            )
 
     def swap_entries(self, shmem_file: ShmemFile) -> Iterator[Tuple[int, int, int]]:
         """(page index, swap type, swap offset) for every swapped page, without reading data."""
         limit = shmem_file.npages
         for entry in self.entries(shmem_file):
-            if not entry.is_value:
+            if isinstance(entry, xarray.Lost) or not entry.is_value:
                 continue
             swap_type, offset = xarray.swap_entry(entry.value)
             for j in range(entry.pages):
@@ -430,9 +465,23 @@ class ShmemReader:
                 yield entry.index + j, swap_type, offset + j
 
     def pages(self, shmem_file: ShmemFile, read: bool = True) -> Iterator[ShmemPage]:
-        """Every page the XArray holds below ``i_size``, in index order, with its data."""
+        """Every page the XArray holds below ``i_size``, in index order, with its data, and one
+        ``SOURCE_INDEX`` record for the pages of each part of the XArray that was lost."""
         limit = shmem_file.npages
         for entry in self.entries(shmem_file):
+            if isinstance(entry, xarray.Lost):
+                rest = limit - entry.index
+                order = entry.order
+                if order is None:  # the whole index: the order that covers the file
+                    order = (rest - 1).bit_length()
+                yield ShmemPage(
+                    entry.index,
+                    SOURCE_INDEX,
+                    order,
+                    error=entry.reason,
+                    count=min(1 << order, rest),
+                )
+                continue
             for j in range(entry.pages):
                 index = entry.index + j
                 if index >= limit:

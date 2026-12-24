@@ -175,6 +175,9 @@ class SwapCgroups:
                     base = 0
                     head = walker.head(table.vol.offset)
                 for entry in walker.entries(head):
+                    if isinstance(entry, xarray.Lost):
+                        vollog.debug("memcg id map: %s", entry)
+                        continue
                     if entry.is_value or xarray.is_internal(entry.value):
                         continue
                     self._memcgs[entry.index + base] = self._canonical(

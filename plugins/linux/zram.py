@@ -8,7 +8,7 @@ import hashlib
 import logging
 from typing import Any, Iterator, List, Optional, Tuple, Type, Union
 
-from volatility3.framework import exceptions, interfaces, renderers
+from volatility3.framework import interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.objects import utility
 from volatility3.framework.renderers import format_hints
@@ -651,8 +651,9 @@ def _shmem_files(
 
 class ShmemFiles(interfaces.plugins.PluginInterface):
     """Lists tmpfs, /dev/shm, memfd, SysV shm and shared anonymous files with the pages the zram
-    layer recovers from swap; --dump writes each file with its swapped pages filled in. A file
-    held by several processes gets one child row per further holder PID."""
+    layer recovers from swap; --dump writes each file with its swapped pages filled in. Pages
+    whose part of the file's page index is lost count as unreadable, never as holes. A file held
+    by several processes gets one child row per further holder PID."""
 
     _required_framework_version = (2, 28, 0)
     _version = (2, 0, 0)
@@ -662,7 +663,7 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
         return _shmem_requirements() + [
             requirements.BooleanRequirement(
                 name="dump",
-                description="Write each file (resident and recovered pages, holes as zeros)",
+                description="Write each file (holes and unreadable pages as zeros)",
                 default=False,
                 optional=True,
             ),
@@ -697,7 +698,7 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
                 position = 0
                 size = shmem_file.size
                 for page in reader.pages(shmem_file):
-                    counts["pages"] += 1
+                    counts["pages"] += page.count
                     if page.swapped:
                         counts["swapped"] += 1
                         if page.readable:
@@ -707,7 +708,9 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
                     elif page.source == shmem.SOURCE_RESIDENT:
                         counts["resident"] += 1
                     if not page.readable:
-                        counts["unreadable"] += 1
+                        counts["unreadable"] += page.count
+                    if page.source == shmem.SOURCE_INDEX:
+                        continue  # its zeros are written with the next gap or the tail
                     start = page.index * kernel.PAGE_SIZE
                     gap = bytes(start - position)
                     data = page.data if page.readable else bytes(kernel.PAGE_SIZE)
@@ -722,9 +725,6 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
                 digest.update(tail)
                 if handle_out is not None:
                     handle_out.write(tail)
-            except exceptions.InvalidAddressException as excp:
-                vollog.debug("inode %#x: %s", shmem_file.inode, excp)
-                counts["unreadable"] += 1
             finally:
                 if handle_out is not None:
                     handle_out.close()
@@ -802,7 +802,8 @@ class ShmemFiles(interfaces.plugins.PluginInterface):
 
 class ShmemPages(interfaces.plugins.PluginInterface):
     """Lists every page of tmpfs, /dev/shm, memfd and other shmem files: resident or in swap, and
-    where its data was read from."""
+    where its data was read from. Where a part of a file's page index is lost, one row with the
+    source "index unreadable" stands for the 2**(entry order) pages from its page index on."""
 
     _required_framework_version = (2, 28, 0)
     _version = (2, 0, 0)
@@ -816,28 +817,25 @@ class ShmemPages(interfaces.plugins.PluginInterface):
         for reader, shmem_file, _ in _shmem_files(
             self.context, self.config["kernel"], self.config
         ):
-            try:
-                for page in reader.pages(shmem_file):
-                    yield (
-                        0,
-                        (
-                            format_hints.Hex(shmem_file.inode),
-                            _absent(shmem_file.path),
-                            page.index,
-                            page.source,
-                            page.order,
-                            _absent(page.swap_type, absent),
-                            _absent(page.swap_offset, absent),
-                            format_hints.Hex(page.pfn)
-                            if page.pfn is not None
-                            else absent(),
-                            hashlib.sha256(page.data).hexdigest()
-                            if page.readable
-                            else renderers.UnreadableValue(),
-                        ),
-                    )
-            except exceptions.InvalidAddressException as excp:
-                vollog.debug("inode %#x: %s", shmem_file.inode, excp)
+            for page in reader.pages(shmem_file):
+                yield (
+                    0,
+                    (
+                        format_hints.Hex(shmem_file.inode),
+                        _absent(shmem_file.path),
+                        page.index,
+                        page.source,
+                        page.order,
+                        _absent(page.swap_type, absent),
+                        _absent(page.swap_offset, absent),
+                        format_hints.Hex(page.pfn)
+                        if page.pfn is not None
+                        else absent(),
+                        hashlib.sha256(page.data).hexdigest()
+                        if page.readable
+                        else renderers.UnreadableValue(),
+                    ),
+                )
 
     def run(self):
         return renderers.TreeGrid(

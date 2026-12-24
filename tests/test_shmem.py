@@ -14,15 +14,19 @@ The machine holds three shmem superblocks and one other filesystem:
   directory inode (skipped);
 * an inode only on ``shmem_swaplist`` (not on any ``s_inodes``) holding a disk swap entry (type 1)
   and an entry of a type that is no swap device (29);
-* an ext4 superblock whose files are not shmem.
+* an ext4 superblock whose files are not shmem;
+* on request, ``/mnt/x/torn.bin``, whose page index has lost a part (:data:`TORN`).
 
 ``shmem_inode_info`` takes the 6.1 layout (``swaplist`` a direct member) or the 6.8 / 7.0 layout
 (``swaplist`` two anonymous levels down).
 """
 
 import hashlib
+import io
 
 import pytest
+from volatility3.framework import renderers
+from volatility3.plugins.linux import zram as zram_plugins
 from volatility3.plugins.zram_support import automagic, owners, shmem, xarray
 
 from . import synthetic
@@ -39,6 +43,9 @@ S_IFDIR = 0o040755
 INODE_SIZE = 640
 SII_61 = {"swapped": 24, "swaplist": 56, "vfs_inode": 144}
 SII_68 = {"swapped": 24, "union": 32, "swaplist_in_union": 16, "vfs_inode": 152}
+# How torn.bin loses the node of its pages 64 to 127: the node lies outside the image; it was freed
+# (radix_tree_node_rcu_free: slots zero, array XA_RCU_FREE); it now serves another file's index.
+TORN = ("unreadable", "freed", "reused")
 
 
 def _types(layout):
@@ -240,20 +247,26 @@ class World:
     def on_swaplist(self, inode):
         self._swaplist_nodes.append(inode - self.vfs_inode + self.swaplist_offset)
 
+    def node(self, inode, shift):
+        """A ``struct xa_node`` of the inode's ``i_pages``."""
+        node = self.m.kalloc(576)
+        self.m.write(node, bytes([shift]))
+        self.m.write_u64(node + 16, inode + 376 + 8)  # array
+        return node
+
     def set_pages(self, inode, entries, nrpages=0, head_entry=None):
-        """entries: [(index, order, value)] with order < 6, all in index range 0..4095."""
+        """entries: [(index, order, value)] with order < 6, all in index range 0..4095. Returns
+        the top node and the leaves by index // 64."""
         m = self.m
         if head_entry is not None:
             m.write_u64(inode + 376 + 8 + 8, head_entry)
-            return
-        top = m.kalloc(576)
-        m.write(top, bytes([6]))
+            return None, {}
+        top = self.node(inode, 6)
         leaves = {}
         for index, order, value in entries:
             chunk = index >> 6
             if chunk not in leaves:
-                leaf = m.kalloc(576)
-                m.write(leaf, bytes([0]))
+                leaf = self.node(inode, 0)
                 m.write_u64(top + 40 + 8 * chunk, leaf + 2)
                 leaves[chunk] = leaf
             slot = index & 63
@@ -262,6 +275,7 @@ class World:
                 m.write_u64(leaves[chunk] + 40 + 8 * (slot + j), (slot << 2) | 2)
         m.write_u64(inode + 376 + 8 + 8, top + 2)
         m.write_u64(inode + 376 + 88, nrpages)
+        return top, leaves
 
     def finish(self, internal_sb):
         m = self.m
@@ -285,7 +299,7 @@ def swap(slot, swap_type=0):
     return xarray.make_swap_entry(swap_type, slot)
 
 
-def build_world(layout="6.8", era="6.8", cached_slot=None):
+def build_world(layout="6.8", era="6.8", cached_slot=None, torn=None):
     m = synthetic.Machine(synthetic.ERAS[era], phys_pages=1024)
     z = synthetic.ZramBuilder(m)
     expected = populate(z)
@@ -348,6 +362,28 @@ def build_world(layout="6.8", era="6.8", cached_slot=None):
     w.on_swaplist(hidden)
 
     w.inode(sb_ext4, 2, 4096, dentry=w.dentry("ext4.txt"))
+    names = {"a": a, "b": b, "memfd": memfd, "hidden": hidden}
+    if torn is not None:
+        names["torn"] = inode = w.inode(
+            sb_x, 3, 130 * 4096, dentry=w.dentry("torn.bin", root_x), swapped=3
+        )
+        top, leaves = w.set_pages(
+            inode, [(0, 0, swap(1)), (64, 0, swap(4)), (129, 0, swap(2))]
+        )
+        w.on_swaplist(inode)
+        outside = m.kva(m.phys_pages + 64)
+        if torn == "unreadable":
+            m.write_u64(top + 40 + 8 * 1, outside + 2)
+        elif torn == "freed":
+            m.write_u64(leaves[1] + 16, 1)
+            m.write_u64(leaves[1] + 40, 0)
+        elif torn == "reused":
+            m.write_u64(leaves[1] + 16, a + 376 + 8)
+        elif torn == "root":
+            m.write_u64(inode + 376 + 8 + 8, outside + 2)
+        else:
+            assert torn == "no mapping"
+            m.write_u64(inode + 48, 0)
     if cached_slot is not None:
         cached = m.alloc_pfn()
         m.write_phys(cached, 0, b"SWAPCACH" * 512)
@@ -364,7 +400,6 @@ def build_world(layout="6.8", era="6.8", cached_slot=None):
     module = context.module(table, layer_name, offset=0)
     mounts = {sb_shm: "/dev/shm", sb_x: "/mnt/x"}
     reader = shmem.ShmemReader(context, module, mounts)
-    names = {"a": a, "b": b, "memfd": memfd, "hidden": hidden}
     return context, module, reader, expected, names, {"pfns": big, "resident": resident}
 
 
@@ -534,3 +569,103 @@ def test_swapped_page_in_the_swap_cache():
     pages = list(reader.pages(reader.describe(names["a"])))
     assert (pages[4].swap_offset, pages[4].source) == (6, shmem.SOURCE_SWAP_CACHE)
     assert pages[4].data == b"SWAPCACH" * 512 and pages[4].pfn is not None
+
+
+class Dump(io.BytesIO):
+    """What ``PluginInterface.open`` gives a plugin; keeps its bytes when closed."""
+
+    def close(self):
+        self.content = self.getvalue()
+        super().close()
+
+
+def run_plugin(monkeypatch, plugin, reader, inodes, dump=False):
+    """({column: value} per row, dumped files) of a shmem plugin run over these inodes."""
+    dumps = []
+
+    class Self:
+        context = None
+        config = {"kernel": "kernel", "dump": dump}
+        _generator = staticmethod(lambda: iter(()))
+
+        @staticmethod
+        def open(name):
+            dumps.append(Dump())
+            dumps[-1].preferred_filename = name
+            return dumps[-1]
+
+    files = [reader.describe(inode) for inode in inodes]
+    monkeypatch.setattr(
+        zram_plugins, "_shmem_files", lambda *_: ((reader, f, []) for f in files)
+    )
+    columns = [column.name for column in plugin.run(Self()).columns]
+    rows = [dict(zip(columns, row)) for _, row in plugin._generator(Self())]
+    return rows, [handle.content for handle in dumps]
+
+
+@pytest.mark.parametrize("torn", TORN)
+def test_a_lost_index_node_is_not_a_hole(torn, monkeypatch, caplog):
+    """The 64 pages under a lost node are unknown: ShmemPages lists them as one row, ShmemFiles
+    counts them as unreadable and gives no SHA-256. The pages before and after it, and the other
+    files, are not affected."""
+    _, _, reader, expected, names, _ = build_world(torn=torn)
+    pages = list(reader.pages(reader.describe(names["torn"])))
+    assert [(p.index, p.source, p.order, p.count) for p in pages] == [
+        (0, shmem.SOURCE_ZRAM, 0, 1),
+        (64, shmem.SOURCE_INDEX, 6, 64),
+        (129, shmem.SOURCE_ZRAM, 0, 1),
+    ]
+    assert "1 part(s) of its page index" in caplog.text
+
+    inodes = [names["torn"], names["b"]]
+    rows, dumps = run_plugin(
+        monkeypatch, zram_plugins.ShmemFiles, reader, inodes, dump=True
+    )
+    lost, whole = rows
+    counts = ("Pages", "Resident", "Swapped", "Recovered", "Unreadable", "Holes")
+    # Holes: 1 to 63 and 128, whose slots were read and are empty.
+    assert [lost[name] for name in counts] == [130, 0, 2, 2, 64, 64]
+    assert isinstance(lost["SHA-256"], renderers.UnreadableValue)
+    assert [whole[name] for name in counts] == [1, 0, 1, 1, 0, 0]
+    assert whole["SHA-256"] == hashlib.sha256(dumps[1]).hexdigest() == expected[2][1]
+    # The dump keeps every page at its place, zeros where nothing is known.
+    assert len(dumps[0]) == 130 * 4096
+    assert hashlib.sha256(dumps[0][:4096]).hexdigest() == expected[1][1]
+    assert not any(dumps[0][4096 : 129 * 4096])
+    assert hashlib.sha256(dumps[0][129 * 4096 :]).hexdigest() == expected[2][1]
+
+    rows, _ = run_plugin(monkeypatch, zram_plugins.ShmemPages, reader, inodes)
+    assert [(row["Page index"], row["Source"], row["Entry order"]) for row in rows] == [
+        (0, "zram", 0),
+        (64, "index unreadable", 6),
+        (129, "zram", 0),
+        (0, "zram", 0),
+    ]
+    assert isinstance(rows[1]["SHA-256"], renderers.UnreadableValue)
+
+
+@pytest.mark.parametrize("torn", ["root", "no mapping"])
+def test_a_lost_root_loses_the_whole_file(torn, monkeypatch):
+    _, _, reader, _, names, _ = build_world(torn=torn)
+    (row,), _ = run_plugin(
+        monkeypatch, zram_plugins.ShmemFiles, reader, [names["torn"]]
+    )
+    assert (row["Pages"], row["Unreadable"], row["Holes"]) == (130, 130, 0)
+    assert isinstance(row["SHA-256"], renderers.UnreadableValue)
+    (page,) = reader.pages(reader.describe(names["torn"]))
+    assert (page.index, page.order, page.count) == (0, 8, 130)
+    # A lost part ends with the file, and one that starts past its end is not reported.
+    shorter = reader.describe(names["torn"])
+    shorter.size = 0
+    assert list(reader.pages(shorter)) == []
+
+
+def test_slots_of_a_lost_part_get_no_owner(caplog):
+    """The owner index keeps the rest of the file and says that a part of it is missing."""
+    _, _, reader, _, names, _ = build_world(torn="freed")
+    index = owners.SlotOwnerIndex()
+    index.add_shmem(reader, [reader.describe(names["torn"])])
+    assert [o.page_index for o in index.owners(0, 1)] == [0]
+    assert [o.page_index for o in index.owners(0, 2)] == [129]
+    assert index.owners(0, 4) == []
+    assert "/mnt/x/torn.bin" in caplog.text and "not holes" in caplog.text

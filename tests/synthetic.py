@@ -332,6 +332,7 @@ def build_isf(
             "size": 576,
             "fields": {
                 "shift": _field(0, _base("unsigned char")),
+                "array": _field(16, _ptr(_struct("xarray"))),
                 "slots": _field(40, _array(64, _ptr(_base("void")))),
             },
         },

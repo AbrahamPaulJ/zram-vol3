@@ -3,7 +3,8 @@
 #
 """The XArray walker on hand-built trees: value entries, folios, sibling slots (multi-index
 entries of any order), retry / zero entries, multi-level trees, a single entry at the head, and
-corrupt trees (a node below shift 0, a child at the wrong shift, an unreadable node)."""
+corrupt trees (a node below shift 0, a child at the wrong shift, an unreadable node), whose lost
+parts the walk names by first index and order."""
 
 import pytest
 from volatility3.framework import exceptions
@@ -30,13 +31,13 @@ def tree(nodes):
 
 
 def walk(head, nodes):
-    errors = []
-    found = list(
-        xarray.walk(
-            head, tree(nodes), 64, on_error=lambda node, excp: errors.append(node)
-        )
+    """([(index, order, value) of every entry], [(index, order) of every lost part])."""
+    found = list(xarray.walk(head, tree(nodes), 64))
+    assert [part.index for part in found] == sorted(part.index for part in found)
+    return (
+        [(e.index, e.order, e.value) for e in found if isinstance(e, xarray.Entry)],
+        [(e.index, e.order) for e in found if isinstance(e, xarray.Lost)],
     )
-    return [(e.index, e.order, e.value) for e in found], errors
 
 
 def test_empty_and_single_head_entries():
@@ -44,7 +45,10 @@ def test_empty_and_single_head_entries():
     assert walk(FOLIO, {}) == ([(0, 0, FOLIO)], [])
     value = xarray.make_swap_entry(0, 77)
     assert walk(value, {}) == ([(0, 0, value)], [])
-    assert walk(xarray.RETRY_ENTRY, {}) == ([], [])
+    assert walk(xarray.ZERO_ENTRY, {}) == ([], [])
+    # A retry entry never stands at the head, and an unreadable root loses the whole tree.
+    assert walk(xarray.RETRY_ENTRY, {}) == ([], [(0, None)])
+    assert walk(NODE + 2, {}) == ([], [(0, None)])
 
 
 def test_values_folios_and_internal_entries_in_one_node():
@@ -63,10 +67,11 @@ def test_values_folios_and_internal_entries_in_one_node():
             },
         )
     }
-    found, errors = walk(NODE + 2, nodes)
-    # The stray sibling at slot 7 (its target, slot 2, is empty) is ignored.
+    found, lost = walk(NODE + 2, nodes)
+    # The zero entry reads as empty. The retry entry and the stray sibling at slot 7 (its target,
+    # slot 2, is empty) are in no valid tree: their indices are unknown.
     assert found == [(0, 0, FOLIO), (1, 0, v1), (5, 0, v2)]
-    assert errors == []
+    assert lost == [(3, 0), (7, 0)]
     assert xarray.swap_entry(v2) == (2, 1 << 40)
 
 
@@ -90,13 +95,13 @@ def test_order9_entry_in_a_shift6_node_and_a_deeper_leaf():
         slots[8 + j] = sibling(8)
     slots[17] = FOLIO  # an order-6 folio entry (whole slot at shift 6, no siblings)
     nodes = {NODE: (6, slots), leaf: (0, {3: xarray.make_swap_entry(0, 5)})}
-    found, errors = walk(NODE + 2, nodes)
+    found, lost = walk(NODE + 2, nodes)
     assert found == [
         (3, 0, xarray.make_swap_entry(0, 5)),
         (512, 9, big),
         (17 * 64, 6, FOLIO),
     ]
-    assert errors == []
+    assert lost == []
     entry = xarray.Entry(512, 9, big)
     assert entry.is_value and entry.pages == 512
 
@@ -122,9 +127,10 @@ def test_corrupt_trees_lose_only_the_bad_part():
         wrong_shift: (6, {0: good}),
         # NODE + 0x3000 is unreadable.
     }
-    found, errors = walk(NODE + 2, nodes)
+    found, lost = walk(NODE + 2, nodes)
     assert found == [(1, 0, good), (3 << 6, 6, good)]
-    assert sorted(errors) == [NODE + 0x2000, NODE + 0x3000]
+    # One index of the bad leaf, and all 64 under each of the other two nodes.
+    assert lost == [(0, 0), (1 << 6, 6), (2 << 6, 6)]
 
 
 def test_swap_entry_round_trip():

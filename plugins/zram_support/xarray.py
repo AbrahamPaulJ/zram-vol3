@@ -12,11 +12,19 @@ follows ``include/linux/xarray.h`` at v6.1, v6.8 and v7.0 (unchanged there):
 * an entry with bit 0 set is a value (``xa_mk_value(v)`` = ``v << 1 | 1``);
 * an entry with low bits ``10`` is internal: above 4096 a node pointer (``xa_to_node`` subtracts 2),
   below ``XA_CHUNK_SIZE - 1`` a sibling (``xa_mk_sibling(slot)`` = ``slot << 2 | 2``), 256 a retry
-  entry and 257 a zero entry (both skipped);
+  entry (in no valid tree) and 257 a zero entry (reserved, reads as empty);
 * any other entry is a pointer (for a page cache: a ``struct folio``);
 * a non-node entry in a node of shift ``s`` covers ``2**s`` indices, and its sibling slots extend
   it, so its order is ``s + log2(1 + siblings)``;
 * ``xa_head`` itself may be a single entry, which then sits at index 0.
+
+What the walk cannot read or follow (an unreadable or inconsistent node, an entry no valid tree
+holds) comes as a :class:`Lost` in place of the entries there. So an index that no :class:`Entry`
+and no :class:`Lost` covers was read and is empty. On an image copied from a running system, a
+stale pointer can lead to a node that has left the tree meanwhile; its slots are zeros
+(``radix_tree_node_rcu_free``) and would read as empty. :meth:`XArrayWalker.entries_at` therefore
+also checks which tree each node belongs to: ``xa_node.array``, set wherever ``lib/xarray.c``
+makes a node (v5.15 to v7.0) and ``XA_RCU_FREE`` once the node is freed.
 
 Shmem swap entries (``swp_to_radix_entry``) are value entries of a generic ``swp_entry_t``: type in
 the top ``MAX_SWAPFILES_SHIFT`` (5) of ``BITS_PER_XA_VALUE`` (63) bits, offset below
@@ -24,7 +32,7 @@ the top ``MAX_SWAPFILES_SHIFT`` (5) of ``BITS_PER_XA_VALUE`` (63) bits, offset b
 """
 
 import dataclasses
-from typing import Callable, Iterator, Optional, Tuple
+from typing import Callable, Iterator, Optional, Tuple, Union
 
 from volatility3.framework import exceptions, interfaces
 
@@ -87,6 +95,17 @@ class Entry:
         return 1 << self.order
 
 
+@dataclasses.dataclass(frozen=True)
+class Lost:
+    """A part of a tree that could not be read or followed: what its ``2**order`` indices from
+    ``index`` on hold is unknown, not empty. ``order`` is None when the whole tree is lost (its
+    height is recorded in the node that could not be read)."""
+
+    index: int
+    order: Optional[int]
+    reason: str
+
+
 class XArrayWalker:
     """Walks XArrays of one kernel with raw reads (member offsets from the ISF)."""
 
@@ -98,9 +117,9 @@ class XArrayWalker:
         self.chunk_size = slots
         self._shift_offset = node.relative_child_offset("shift")
         self._slots_offset = node.relative_child_offset("slots")
+        self._array_offset = node.relative_child_offset("array")
         self._head_offset = module.get_type("xarray").relative_child_offset("xa_head")
         self._mask = getattr(self._layer, "address_mask", (1 << 64) - 1)
-        self.errors = 0
 
     def head(self, xarray_address: int) -> int:
         """``xa_head`` of the ``struct xarray`` at this address."""
@@ -109,15 +128,28 @@ class XArrayWalker:
     def _word(self, address: int) -> int:
         return int.from_bytes(self._layer.read(address & self._mask, 8), "little")
 
-    def entries(self, head: int) -> Iterator[Entry]:
-        """Every canonical entry under ``head`` (an ``xa_head`` value), in index order."""
-        return walk(head, self._read_node, self.chunk_size, on_error=self._count_error)
+    def entries(self, head: int) -> Iterator[Union[Entry, Lost]]:
+        """Every canonical entry under ``head`` (an ``xa_head`` value) and every part that could
+        not be read, in index order."""
+        return walk(head, self._read_node, self.chunk_size)
 
-    def entries_at(self, xarray_address: int) -> Iterator[Entry]:
-        return self.entries(self.head(xarray_address))
+    def entries_at(self, xarray_address: int) -> Iterator[Union[Entry, Lost]]:
+        """As :meth:`entries`, for the ``struct xarray`` at this address: a node that belongs to
+        another tree or to none is lost, and an unreadable ``xa_head`` loses everything."""
+        try:
+            head = self.head(xarray_address)
+        except exceptions.InvalidAddressException as excp:
+            return iter([Lost(0, None, f"xa_head: {excp}")])
 
-    def _count_error(self, _node: int, _excp: Exception) -> None:
-        self.errors += 1
+        def read_node(node: int) -> Tuple[int, Tuple[int, ...]]:
+            array = self._word(node + self._array_offset)
+            if (array ^ xarray_address) & self._mask:
+                raise ValueError(
+                    f"it belongs to {array:#x}, not to {xarray_address:#x}"
+                )
+            return self._read_node(node)
+
+        return walk(head, read_node, self.chunk_size)
 
     def _read_node(self, node: int) -> Tuple[int, Tuple[int, ...]]:
         """(shift, slots) of the node at this kernel address."""
@@ -172,20 +204,20 @@ def walk(
     head: int,
     read_node: Callable[[int], Tuple[int, Tuple[int, ...]]],
     chunk_size: int = 64,
-    on_error: Optional[Callable[[int, Exception], None]] = None,
-) -> Iterator[Entry]:
-    """Generic walk over an XArray rooted at ``head``; ``read_node(address)`` gives (shift, slots).
+) -> Iterator[Union[Entry, Lost]]:
+    """Generic walk over an XArray rooted at ``head``; ``read_node(address)`` gives (shift, slots)
+    or raises ``InvalidAddressException`` (unreadable) or ``ValueError`` (not a node of this tree).
 
-    Unreadable nodes are skipped (reported through ``on_error``), so one smeared page loses only
-    the indices below it.
+    Such a node loses only the indices below it: a :class:`Lost` names them and the walk goes on.
+    Zero entries are reserved and read as empty, as in ``xa_load``.
     """
-    if head == 0 or head in (RETRY_ENTRY, ZERO_ENTRY):
-        return
-    if not is_node(head):
-        if not is_internal(head):
+    if is_node(head):
+        yield from _walk_node(head - 2, 0, read_node, chunk_size, 0, None)
+    elif not is_internal(head):
+        if head:
             yield Entry(0, 0, head)
-        return
-    yield from _walk_node(head - 2, 0, read_node, chunk_size, on_error, 0, None)
+    elif head != ZERO_ENTRY:
+        yield Lost(0, None, f"xa_head is {head:#x}")
 
 
 def _walk_node(
@@ -193,23 +225,26 @@ def _walk_node(
     base: int,
     read_node: Callable[[int], Tuple[int, Tuple[int, ...]]],
     chunk_size: int,
-    on_error: Optional[Callable[[int, Exception], None]],
     depth: int,
     parent_shift: Optional[int],
-) -> Iterator[Entry]:
+) -> Iterator[Union[Entry, Lost]]:
+    # A node fills one slot of its parent, so it covers 2**parent_shift indices.
     if depth > MAX_DEPTH:
+        yield Lost(base, parent_shift, f"more than {MAX_DEPTH} levels")
         return
     try:
         shift, slots = read_node(node)
-    except exceptions.InvalidAddressException as excp:
-        if on_error:
-            on_error(node, excp)
+    except (exceptions.InvalidAddressException, ValueError) as excp:
+        yield Lost(base, parent_shift, f"node {node:#x}: {excp}")
         return
     chunk_shift = chunk_size.bit_length() - 1
     if parent_shift is not None and shift != parent_shift - chunk_shift:
         # A child sits exactly one level below its parent; anything else is not of this tree.
-        if on_error:
-            on_error(node, ValueError(f"node shift {shift} under shift {parent_shift}"))
+        yield Lost(
+            base,
+            parent_shift,
+            f"node {node:#x}: shift {shift} under shift {parent_shift}",
+        )
         return
     i = 0
     while i < chunk_size:
@@ -224,11 +259,15 @@ def _walk_node(
                     base + (i << shift),
                     read_node,
                     chunk_size,
-                    on_error,
                     depth + 1,
                     shift,
                 )
-            # Stray siblings, retry and zero entries, and a node pointer at shift 0 (corrupt).
+            elif entry != ZERO_ENTRY:
+                # A sibling without its entry, a retry entry (its node has left the tree) or a
+                # node pointer at shift 0: no valid tree holds these.
+                yield Lost(
+                    base + (i << shift), shift, f"entry {entry:#x} at shift {shift}"
+                )
             i += 1
             continue
         siblings = 0
