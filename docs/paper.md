@@ -2,8 +2,9 @@
 
 Abraham Paul Jaison
 
-Volatility Plugin Contest 2026 entry. Version of 2026-12-11. Every measured number in this paper
-comes from a file in the repository's `results/` directory; Appendix B lists which.
+Volatility Plugin Contest 2026 entry. Version of 2026-12-24 (results of 2026-12-11). Every
+measured number in this paper comes from a file in the repository's `results/` directory or from a
+sample's truth archive; Appendix B lists which.
 
 ## Abstract
 
@@ -25,11 +26,12 @@ Every result is checked against ground truth recorded inside the guest:
 
 - On kernels 5.15, 6.1, 6.8 and 7.0, all 49,448 swapped marker pages (LZO-RLE, LZ4, Zstandard) decode to
   their fill-time SHA-256, and every swap entry equals the kernel's pagemap.
-- On Ubuntu's default zram configuration, `linux.bash.Bash` recovers all 14 commands of an attacker
-  session (stock: 0) and a YARA rule finds 4,006 hits in an idle implant (stock: 70).
+- On the default configuration of Ubuntu's `systemd-zram-generator` package, `linux.bash.Bash`
+  recovers all 14 commands of an attacker session (stock: 0) and a YARA rule finds 4,006 hits in an idle implant (stock: 70).
 - On stock Fedora 44 (kernel 6.19), a memfd-launched ELF, a deleted `/dev/shm` ELF and a tmpfs
-  blob, 490 pages all in zram, are rebuilt with SHA-256 equal to the staged files; stock Volatility
-  gets 0 of those pages right.
+  blob, 490 pages all in zram (pushed out by memory pressure and then a `memory.reclaim` write on
+  the stager's unit), are rebuilt with SHA-256 equal to the staged files; stock Volatility gets 0
+  of those pages right.
 - 9,579 of 9,579 pages of 19 staged shmem files are rebuilt on three kernels (stock lists 0 of 10
   memfds), and 57,419 of 57,419 swapped pages are attributed to the right owner on seven images.
 
@@ -39,14 +41,14 @@ Same Volatility 3 2.28.2, same command; "stock" adds `--zram-disable`.
 
 | What the investigator asks | Stock | With this entry | Ground truth (guest) |
 |---|---|---|---|
-| Attacker's bash history (sample D, Ubuntu's default zram configuration) | 0 of 14 commands | 14 of 14, with timestamps | 14 typed |
+| Attacker's bash history (sample D, the defaults of Ubuntu's `systemd-zram-generator` package) | 0 of 14 commands | 14 of 14, with timestamps | 14 typed |
 | YARA rule on an idle implant (D) | 70 hits | 4,006 | 4,006 |
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | 3,671 | 2,419 resident, 1,305 swapped |
-| Fileless payloads on stock Fedora 44 (sample F): pages equal to the staged files | 0 of 490; memfd not listed | 490 of 490 | 490 staged, all in zram |
+| Fileless payloads on stock Fedora 44 (sample F; pages pushed out by `stress-ng`, then a `memory.reclaim` on the stager's unit): pages equal to the staged files | 0 of 490; memfd not listed | 490 of 490 | 490 staged, all in zram |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 | 0 of 10 memfds listed, 0 swapped pages | 9,579 of 9,579 pages, 7,971 from zram | fill-time SHA-256 |
 | Swapped process pages, four kernels | unreadable | 49,448 of 49,448 | fill-time SHA-256 and pagemap |
 | Owner of each swapped page | not available | 57,419 of 57,419 | marker PID and address, file and index |
-| Side effects on an image without zram (37 stock plugins) | | 37 of 37 identical | |
+| Side effects on an image without zram (37 stock plugins; that image is not in the download set) | | 37 of 37 identical | |
 
 The bash history recovered from sample D (`linux.bash.Bash --pid 1436`, first rows; stock prints
 none):
@@ -274,7 +276,7 @@ which is why the reader takes every flag value from the ISF rather than from a t
 
 The algorithm names live in `struct zram`: as `char compressor[]` up to Linux 6.1 and as
 `const char *comp_algs[]` (primary first; `ZRAM_MAX_COMPS` entries, 4 with
-`CONFIG_ZRAM_MULTI_COMP`, else 1, as on every sample kernel) from 6.2 (commit
+`CONFIG_ZRAM_MULTI_COMP`, as on sample F's Fedora kernel, else 1, as on the Ubuntu sample kernels) from 6.2 (commit
 7ac07a26dea7, "zram: preparation for multi-zcomp support") [K-MULTICOMP].
 
 ### 2.4 zsmalloc
@@ -465,9 +467,10 @@ changed before the device is initialised. The kernel configurations of the syste
 | Arch Linux | zstd (`CONFIG_ZRAM_DEF_COMP="zstd"`) | y | `CONFIG_ZRAM_WRITEBACK=y` | [ARCH-KCONFIG] |
 | ChromeOS | lz4 from M126 (`swap_tool.cc`) | recompression enabled by default | enabled by default | [CHROMEOS-ZRAM] |
 
-All our samples have recompression and writeback off (`CONFIG_ZRAM_MULTI_COMP` is not set on the
-three sample kernels, and no backing device is configured), while both are in the default kernel
-configuration of Fedora and Arch and enabled by default on ChromeOS. Those paths have not met a
+No sample uses recompression or writeback (`CONFIG_ZRAM_MULTI_COMP` is not set on the four lab
+kernels; sample F's Fedora kernel sets it, but no recompression algorithm is configured there; no
+sample has a backing device), while both are in the default kernel configuration of Fedora and
+Arch and enabled by default on ChromeOS. Those paths have not met a
 real image (section 7.3). Compiled in is not the same as in use: on the stock
 Fedora 44 Cloud image of sample F neither path is taken until an administrator configures it
 (section 6.10).
@@ -505,6 +508,19 @@ at a time; its zram path serves crash's own commands and has no equivalent of a 
 scanner or plugin ecosystem. The history of crash's zram code is also a record of how often the
 kernel layout changed, which is the problem section 5.1 addresses.
 
+**OpenLinuxAnalysisKit** [OLAK]. An open-source extension for crash (on GitHub since January 2024),
+which its documentation shows on arm64 Android kernel dumps under `crash-android`. Its `lp zram`
+command prints a range of a process's memory from zram; `lp shmem` does the same for a shared
+mapping whose pages were swapped (the documented example is a memfd, `memfd:jit-zygote-cache`);
+and `lp core --zram --shmem` writes a core file of one process with those pages filled in. Its
+commit log dates the zram decompressor (lz4, lzo) and the shmem command to March 2024. Reading
+shmem pages back from zram is therefore not new with this entry. The differences are of setting
+and reach: it works inside crash, not Volatility; its zram and shmem commands, as documented,
+start from one process and an address range; its README names no command that lists tmpfs or
+memfd files which no process maps, or that names the owner of a zram slot; and it is shown on
+arm64, where this entry reads x86-64. We know it from its documentation and commit log only: we
+have not run it, and we have not read its source (GPL-3.0), so nothing here derives from it.
+
 **Windows compressed memory.** Windows 10 added a compressed store for memory pages. Østerud
 decompressed such pages by brute force in a Volatility plugin, which placed second in the 2018
 Volatility Plugin Contest [VPC18]. Stancill, Vogl and Sardar (FireEye FLARE) reverse engineered the
@@ -520,8 +536,9 @@ taken by live acquisition tools are frequently inconsistent and that this affect
 [PFB19]. zram adds a specific form of this problem, discussed in section 7.1.
 
 **Android memory forensics.** Android's documentation describes zram as the swap mechanism its
-memory management relies on [ANDROID-MEM], yet we found no published work that reads zram contents
-from an Android memory image (searches for zram, zsmalloc and compressed-swap forensics, 2026-12-11).
+memory management relies on [ANDROID-MEM]. We found no published paper that reads zram contents
+from an Android memory image (searches for zram, zsmalloc and compressed-swap forensics, 2026-12-11);
+the one tool we know of that does is OpenLinuxAnalysisKit (above), inside crash.
 The closest is Arshad et al. [ARSHAD21], who analysed "storage, zram (swap partition), and memory"
 of rooted Android 10 phones after Tor sessions and found in zram "most of the websites/URLs and
 domain names we visited ... most of the search queries we performed, and clipboard content from
@@ -703,7 +720,7 @@ and write files only through `self.open()` under `--dump`.
 
 The counters of `linux.zram.Devices` are read from the device's own statistics in `struct zram`
 and from the zsmalloc pool, the same counters the kernel reports in `mm_stat`, so a comparison
-with the guest's `mm_stat` checks that the structures were found and read correctly. On all ten
+with the guest's `mm_stat` checks that the structures were found and read correctly. On all 13
 devices of samples A to D and J they are equal (section 6.3).
 
 Each column holds one typed fact: a list such as the recompression algorithms or the holders of
@@ -745,7 +762,8 @@ and the framework surface the code depends on is listed here so a maintainer can
   public methods). Reading `swap_info[]` and `struct zram` resolves those types and everything
   they reach, and the symbol space keeps resolved templates for good, so a plugin that sets its
   own object classes later (such as `linux.ip` with `NetSymbols.apply`) would otherwise get plain
-  structures and fail. The reset costs about 1 s per run; its risk is that any template another
+  structures and fail. Discovery and the reset together cost between 1 and 2 s per run (section
+  6.6); the reset's risk is that any template another
   automagic resolved before priority 45 is rebuilt on next use, which is the state the framework
   is in before any type is read.
 
@@ -829,12 +847,12 @@ of `struct page *`, each page holding 2,048 16-bit ids: the id of slot *o* is at
 2048]`, byte `(o % 2048) * 2`, reached through the page's physical address. From 6.14, `map`
 points to one virtually contiguous array of `struct swap_cgroup { atomic_t ids; }`, two 16-bit ids
 per entry, so the id of slot *o* is the u16 at `map + 2 * o`. The id is mapped to a `mem_cgroup`
-through `mem_cgroup_idr` (an IDR, index plus `idr_base`) on 6.1 and 6.8, through `mem_cgroup_ids` on
+through `mem_cgroup_idr` (an IDR, index plus `idr_base`) on 5.15, 6.1 and 6.8, through `mem_cgroup_ids` on
 Fedora's 6.19 and through the XArray `mem_cgroup_private_ids` on 7.0 [K-MEMCG]; the candidate is
 accepted only if its own `id` field equals the id, and the path is built from
 `css.cgroup->kn` up the `kernfs_node` parents (`parent`, or `__parent` on 7.0). The cgroup is
 read for every used slot, with or without the owner walks (`--no-owners`). The cgroup column
-works on 6.1 to 7.1 only: 7.2 removed `mm/swap_cgroup.c` and `swap_cgroup_ctrl` (commit
+works on 5.15 to 7.1 only: 7.2 removed `mm/swap_cgroup.c` and `swap_cgroup_ctrl` (commit
 4e8e1c498de9, Kairui Song, "mm/memcg: remove no longer used swap cgroup array"; the id now lives
 in the swap cluster records) [K-SWAPCGROUP-RM]. Without the `swap_cgroup_ctrl` symbol the reader
 reports the column as not available.
@@ -996,16 +1014,16 @@ Lab samples (A, B, C, J) are made the same way:
 
 1. Set up zram swap with one device per algorithm, all at the same priority, so the kernel
    distributes slots across them; disable disk swap; set `vm.swappiness=200`.
-2. Start a marker process in its own systemd scope. It maps 16,384 anonymous pages (64 MiB) and
+2. Start a marker process in its own systemd service (`zmarker.service`). It maps 16,384 anonymous pages (64 MiB) and
    fills page `i`
    by kind `i mod 4`: text with a per-page header naming the run, PID and index (compressible);
    random bytes (incompressible, stored huge); one repeated 8-byte pattern (same-filled); half zero,
    half text (exercises LZO-RLE zero runs). It records the SHA-256 of every page **at fill time**.
    Pages are never read again inside the guest: reading a swapped page would fault it back in.
 3. Push part of the marker into zram with the cgroup v2 `memory.reclaim` interface on the
-   marker's scope [CGROUP2] (58 MiB requested), leaving about a quarter resident so both paths
-   are tested. Kernel 5.15 has no `memory.reclaim`, so for J the scope's `memory.high` is lowered
-   until the scope is under it, then restored.
+   marker's service [CGROUP2] (58 MiB requested), leaving about a quarter resident so both paths
+   are tested. Kernel 5.15 has no `memory.reclaim`, so for J the service's `memory.high` is lowered
+   until the service is under it, then restored.
 4. Immediately before the dump, record `/proc/PID/pagemap` for the marker's range (present bit,
    swapped bit, swap type and offset; reading pagemap does not fault pages in) [K-PAGEMAP]; after
    the dump, read it again and confirm that no entry changed.
@@ -1072,8 +1090,9 @@ same-filled. Swapped pages per device, all verified:
 | J (5.15) | 4,032 / 4,032 | 4,074 / 4,074 | 3,997 / 3,997 |
 
 No swapped marker page was found in the swap cache on any sample, in agreement with pagemap: the
-marker was idle, and zram's single-user pages bypass the cache (section 2.2). The swap cache path
-is therefore exercised on real images only in its negative case (section 6.4).
+marker was idle, and zram's single-user pages bypass the cache (section 2.2). On these four images
+the swap cache path is therefore exercised only in its negative case (section 6.4); sample F has
+two slots held by a swap cache folio, not scored (section 6.10).
 
 `linux.zram.Devices` equals the guest's `mm_stat` on every device of the five samples A to D and J
 (same-filled pages, huge pages, compressed bytes and pool pages; on B, C and J also pages stored). For example, on
@@ -1107,8 +1126,9 @@ did not hold elsewhere.
    per-cluster swap table (section 2.2). The reader now chooses the scheme from the ISF and, for
    the swap table, accepts a folio only if the folio's own `swap` field names the same type and
    covers the offset, so a wrong cluster size gives no hit rather than a wrong page. On B the swap
-   tables are live but hold no folios: every entry is a shadow or empty. The folio path is
-   therefore covered by unit tests only.
+   tables are live but hold no folios: every entry is a shadow or empty. On the lab samples the
+   folio path is therefore covered by unit tests only; sample F (6.19, the same swap table) has
+   two slots held by a swap cache folio, whose content is not scored (section 6.10).
 
 Once these four were fixed, B and C passed with no other change. The 7.0 table entry (`handle`
 plus an anonymous union holding a 32-bit `flags`), the same-filled word stored in `handle`,
@@ -1186,7 +1206,7 @@ The ratio is of the means of the two runs.
 | `linux.bash.Bash --pid 1436` | 16.7, 16.4 | 20.7, 19.8 | 1.22 |
 | `linux.vmayarascan.VmaYaraScan --pid 1462` | 18.4, 16.5 | 19.6, 19.4 | 1.12 |
 
-The fixed cost, about 1 s, is finding the swap areas and then resetting the types that discovery
+The fixed cost, between 1 and 2 s (the `PsList` row), is finding the swap areas and then resetting the types that discovery
 resolved, so that plugins which attach their own classes to kernel types later (`linux.ip` does)
 still get them. bash also does work that stock does not: it parses 15 history entries from pages
 stock reads as missing. Before the raw-read and caching changes of section 5.4, the YARA scan took
@@ -1301,13 +1321,14 @@ slot's SHA-256 equals the fill-time hash and that its cgroup is the unit the wor
 | U3 probe 6.1 | **2,048 / 2,048** (file, index) | 2,048 | `/system.slice/u3probe.service` | shmem file 2,048, process 3,490, swap header 1, unattributed 1 | 26.9 s |
 | U3 probe 6.8 | **2,560 / 2,560** | 2,560 | same | shmem file 2,560, process 512, swap header 1 | 40.1 s |
 | U3 probe 7.0 | **3,363 / 3,363** | 3,363 | same | shmem file 3,363, process 2,036, swap header 1 | 41.4 s |
-| **Total** | **57,419 / 57,419** | 57,419 | | 73,735 of 73,736 used slots owned | |
+| **Total** | **57,419 / 57,419** | 57,419 | | 73,735 of 73,736 used slots accounted for (15 of them swap headers), 1 unattributed | |
 
-Every used slot on the seven images has an owner but one: slot 65,954 on the 6.1 probe, charged to
+Every used slot on the seven images has a process or file owner, or is a swap header (15 slots),
+but one: slot 65,954 on the 6.1 probe, charged to
 `u3probe.service`, is referenced by no PTE and no shmem XArray. A page between unmapping and the
 freeing of its slot would look like this; we have not verified that, and the plugin reports the
-slot as `unattributed` rather than guessing. No slot on these images has two owners (no swapped
-page was shared after `fork`), so that path is covered by unit tests only.
+slot as `unattributed` rather than guessing. No slot on these seven images has two owners (no
+swapped page was shared after `fork`); sample F has 21 such slots (section 6.10).
 
 **YARA.** `tools/check_yara.py` runs `linux.zram.YaraScan` with the toy implant rule over every
 slot of sample D, and stock `linux.vmayarascan.VmaYaraScan` through the layer over every process,
@@ -1333,7 +1354,10 @@ Fedora ships it: `zram0`, sized `min(ram, 8192)` by `zram-generator`, `lzo-rle`,
 algorithm, no backing device (`zram_defaults` in the results file). A stager in its own systemd
 unit reproduces the PUMAKIT and BPFDoor patterns with benign payloads: a static ELF run from a
 memfd, a second one run from `/dev/shm` and unlinked, and a 512 KiB configuration blob on tmpfs,
-plus a 768-page heap buffer in each payload process holding a fake C2 URL and key. At acquisition
+plus a 768-page heap buffer in each payload process holding a fake C2 URL and key. The pages were
+pushed out in two steps: memory pressure (an idle minute and two `stress-ng` runs), then a
+`memory.reclaim` write on the stager's unit for what was still resident (`stress.txt`,
+`fileless/reclaim.txt` and `timings.txt` in the truth archive). At acquisition
 every staged page is in zram (the device stores 34,649 pages). Scoring is by
 `tools/check_fileless.py` against truth recorded in the guest; every number in this section is
 from `results/fileless_F-fedora44.json`.
@@ -1353,7 +1377,10 @@ of the running payload for the two ELFs, `linux.pagecache.InodePages` for the bl
 - **Owners.** `linux.zram.Slots` attributes every staged slot exactly: 181, 181 and 128 slots to
   their file and page index, 768 and 768 to their process and virtual address, each slot's SHA-256
   equal to fill time. Over the whole device, each of the 34,649 used slots gets an owner kind
-  (30,987 process, 3,659 shmem file, 2 swap cache only, 1 swap header).
+  (30,987 process, 3,659 shmem file, 2 swap cache only, 1 swap header). Of them 21 have two
+  owners, the same address in two `sshd-session` processes (as `fork` leaves a shared swapped
+  page), and both are listed (`vol/o_slots.json` in the truth archive). No guest truth was recorded for those 21 slots or
+  for the two swap cache slots, so they are reported here and not scored.
 - **Cgroups.** Every staged slot carries the cgroup `/system.slice/zfl-stager.service`, read
   through Fedora's `mem_cgroup_ids` layout; 5,181 slots carry that cgroup in all, which is
   21,221,376 bytes against the 21,422,080 the guest's `memory.swap.current` reported for the unit.
@@ -1421,9 +1448,11 @@ the session it belongs to). The ground-truth samples in this paper are all atomi
   clear (a swap-in whose read has not completed) is not used; the page is read from zram, which
   still holds it. An unknown table format fails the `swap` check and the page is read from zram,
   which is current unless the cached copy has since been modified (possible only for a page
-  shared by several processes). On samples A and C the XArray was
+  shared by several processes). On samples A, C and J the XArray was
   consulted for every swapped marker page and on B the swap table, with no hit in either case
-  (section 6.4); a hit is covered by unit tests only. For zram, single-user pages bypass the swap
+  (section 6.4). The only hits on a real image are the two swap cache slots of sample F (section
+  6.10), which are not scored; a page read from the swap cache and compared with guest truth is
+  covered by unit tests only. For zram, single-user pages bypass the swap
   cache entirely, so this case is limited to pages shared between processes or brought into the
   cache by swap readahead.
 
@@ -1494,7 +1523,6 @@ influences the page contents but not the slot table, handles or headers.
 Each item below has unit tests on a synthetic kernel, but no sample contains it:
 
 - a shmem page found in the swap cache (no probe page was in it);
-- a slot with two owners (a swapped page shared after `fork`);
 - SysV shared memory and shared anonymous memory with swapped pages;
 - shmem pages on a disk swap device, and written-back zram slots under a shmem file.
 
@@ -1502,8 +1530,12 @@ Fedora's `mem_cgroup_ids` (6.19), listed here before, has since met a real image
 Fedora 44 sample F every slot of the staged files and of the payloads' buffers carries the cgroup
 `/system.slice/zfl-stager.service` (`results/fileless_F-fedora44.json`, `slots`). The same sample
 covers a YARA hit inside a shmem file, with the file as owner (section 6.10, `yara_shmem_files`).
+A slot with two owners (a swapped page shared after `fork`), also listed here before, occurs 21
+times on sample F, and two of its slots are held only by a swap cache folio; `linux.zram.Slots`
+reports both cases, but no guest truth was recorded for them, so those paths are exercised on a
+real image and not verified.
 
-The cgroup column of `Slots` and `YaraScan` covers 6.1 to 7.1 only: from 7.2 the kernel has no
+The cgroup column of `Slots` and `YaraScan` covers 5.15 to 7.1 only: from 7.2 the kernel has no
 `swap_cgroup_ctrl` (section 4.10, commit 4e8e1c498de9) and the column is `NotAvailable`.
 
 Also not covered: the one unattributed slot on the 6.1 probe is unexplained (section 6.9); a
@@ -1514,7 +1546,7 @@ holder; and the shmem plugins were run with release 2.28.2, not with `develop`.
 
 ## 8 Use in investigations
 
-The excerpts below are from sample D (`results/side_effects.json` and
+The excerpts below are from sample D unless noted (`results/side_effects.json` and
 `results/D-6.8.linux.zram.Coverage.txt`).
 
 1. **Install.** `pip install volatility3 lz4 zstandard` and clone the entry; nothing else is
@@ -1588,8 +1620,8 @@ The excerpts below are from sample D (`results/side_effects.json` and
   this carries it to zram, the design distributions ship today, and to Volatility 3.
 - **Checked, not asserted.** 49,448 of 49,448 swapped pages, 9,579 of 9,579 shmem pages and 57,419
   of 57,419 owners against ground truth recorded inside the guest; 37 of 37 stock plugins
-  unchanged on an image without zram; 789 tests; every number traced to a results file
-  (Appendix B). What it cannot do is listed as plainly, in section 7.
+  unchanged on an image without zram; 789 tests; every number traced to a results file or a
+  sample's truth archive (Appendix B). What it cannot do is listed as plainly, in section 7.
 
 The same structure extends to zswap and, once Volatility 3 supports AArch64, to Android, where
 zram is the swap mechanism.
@@ -1719,6 +1751,10 @@ Other sources:
   zsmalloc changes in 5.17 and 6.1), 582febffa8 (2023-10-20, swap cache lookup), 38acd02c7f
   (2023-11-17, `comp_algs` in 6.2), a584e9752fb2 (2024-02-20, LZO-RLE decompressor).
   https://github.com/crash-utility/crash/blob/master/diskdump.c
+- [OLAK] Penguin38. OpenLinuxAnalysisKit (linux-parser), an extension for crash; README and
+  commit log read 2026-12-24 (first commits under `zram/` and `shmem/`: 2024-03-26 and
+  2024-03-27). GPL-3.0.
+  https://github.com/Penguin38/OpenLinuxAnalysisKit
 - [FLARE19] Blaine Stancill, Sebastian Vogl and Omar Sardar. Finding Evil in Windows 10 Compressed
   Memory, Part One: Volatility and Rekall Tools. FireEye (now Google Cloud) blog, 2019-07-25.
   https://cloud.google.com/blog/topics/threat-intelligence/finding-evil-in-windows-ten-compressed-memory-part-one
@@ -1808,7 +1844,8 @@ This entry was developed with Claude Code (Anthropic) as a coding and writing as
 draft code, tests and this text, read kernel source across versions, and build the sample
 pipeline. The author reviewed every line of code and text, understands it, and is responsible for
 it. Every result in this paper is measured from the shipped samples against ground truth recorded
-inside the guest; no output, sample or number was generated by a model. Commits made with
+inside the guest (one exception: the side-effect check on an image without zram, which is not in
+the download set); no output, sample or number was generated by a model. Commits made with
 assistance carry a `Co-Authored-By` trailer.
 
 ## Appendix B: Where the numbers come from

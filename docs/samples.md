@@ -36,11 +36,14 @@ the images.
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
 | `fileless_toy.yar` | the YARA rule used on sample F | 1,397 |
 | `SHA256SUMS` | SHA-256 of every file above | |
+| `SAMPLES.md`, `manifest.tsv`, `pack.log` | a copy of this page, the file list and the packing log; not in `SHA256SUMS` | |
 
 Total: 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
 compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
-dump time (below).
+dump time (below); F and D were checked that way again from the hosted files on 2026-12-24.
+`tools/package_samples.sh` built the set for A to D and the three probes; F and J were added by
+hand afterwards.
 
 ```
 sha256sum -c SHA256SUMS
@@ -50,6 +53,11 @@ cp 6.8.0-147-generic.json.xz S/68/; cp 7.0.0-43-generic.json.xz S/70/; cp 6.1.0-
 cp 6.19.10-300.fc44.x86_64.json.xz S/619/; cp 5.15.0-203-generic.json.xz S/515/
 for f in *.truth.tar.xz; do tar -C T -xJf "$f"; done
 ```
+
+`F-fedora44.truth.tar.xz` holds two links (`vol/u3dir/truth.json` and `vol/u3dir/probe.json`)
+that point at paths on the machine that built it. Linux `tar` unpacks them as dangling links;
+Windows `tar` reports two errors and a failure status. All 502 files are extracted either way,
+and nothing reads the two links.
 
 One directory per kernel (the `tools/` commands in the README were run that way, for example
 `S/68` for A and D); `vol -s S` also works with all five below it, because Volatility picks the
@@ -71,9 +79,9 @@ ISF whose banner matches the image.
 
 Same recipe on four kernels: three zram swap devices at equal priority (zram0 lzo-rle, zram1 lz4,
 zram2 zstd, 1 GB each), disk swap off, `vm.swappiness=200`; a marker process in its own systemd
-scope maps 16,384 pages and fills page `i` by kind `i mod 4` (text, random, one repeated 8-byte
+service (`zmarker.service`) maps 16,384 pages and fills page `i` by kind `i mod 4` (text, random, one repeated 8-byte
 word, half zero), recording the SHA-256 of each page at fill time; cgroup `memory.reclaim` pushes
-about three quarters of it into zram (5.15 has no `memory.reclaim`, so on J the scope's
+about three quarters of it into zram (5.15 has no `memory.reclaim`, so on J the service's
 `memory.high` is lowered and restored instead); `/proc/PID/pagemap` is read right before the dump and again
 after it (no entry changed).
 
@@ -82,7 +90,7 @@ after it (no entry changed).
 | A | Ubuntu 24.04, 6.8.0-147-generic | 1396 | zsmalloc obj encoding V1, `comp_algs`, `swapper_spaces` swap cache |
 | B | Ubuntu 24.04 HWE, 7.0.0-43-generic | 1411 | encoding V2, `zpdesc`, the `handle` plus `attr` slot entry, swap table (6.18+), unsized `swap_info`, `atomic64_t` counters |
 | C | Debian 12, 6.1.0-58-cloud-amd64 | 633 | `char compressor[]`, encoding V1, zsmalloc built as a module, unsized `swap_info` |
-| J | Ubuntu 22.04 (stock cloud image, GA kernel), 5.15.0-203-generic | 1297 | the 5.15 slot layout, encoding V1, zsmalloc built into vmlinux, util-linux 2.37 |
+| J | Ubuntu 22.04 (stock cloud image, GA kernel), 5.15.0-203-generic | 1297 | the 5.15 slot layout, encoding V1, zsmalloc built into vmlinux, a kernel without `memory.reclaim` |
 
 Check one with:
 
@@ -199,9 +207,11 @@ plugins work on an unmodified distro default (`zram-generator-defaults`: `zram0`
 swappiness 60, SELinux enforcing, systemd-oomd on), and on a fileless-staging scenario in the PUMAKIT / BPFDoor
 pattern: a benign static ELF run from a memfd (`/memfd:zfl-tgt (deleted)`, no fd held), a second one run from
 `/dev/shm/zfl-b` and unlinked, and a 512 KiB config blob left on tmpfs, plus two 768-page heap buffers carrying a fake
-C2 URL and key. After the idle and the top-up reclaim every staged page (181 + 181 + 128 file pages, 768 + 768 buffer
-pages) is in zram: 34,649 slots in use in the image, 0 unattributed by our plugins. Expected outputs
-(`results/fileless_F-fedora44.json`):
+C2 URL and key. The pages were pushed out in two steps: an idle minute and two `stress-ng` runs, then a top-up
+`memory.reclaim` write on the stager's unit for what was still resident (`stress.txt`, `fileless/reclaim.txt` and
+`timings.txt` in the truth folder). After that every staged page (181 + 181 + 128 file pages, 768 + 768 buffer
+pages) is in zram: 34,649 slots in use in the image, 0 unattributed (2 known only from the swap cache, 1 swap
+header). Expected outputs (`results/fileless_F-fedora44.json`):
 
 - Stock Volatility 3 sees the processes (`pslist`: 2483 `memfd:zfl-tgt`, 2513 `zfl-b`) and names the mappings, but
   recovers nothing: `proc.Maps --dump` 0 of the 181 pages of either ELF and 0 of 768 buffer pages equal the fill-time content,
@@ -211,8 +221,9 @@ pages) is in zram: 34,649 slots in use in the image, 0 unattributed by our plugi
   deleted shm ELF (Holder 2513) and the blob (no holder) and writes all three with sha256 equal to the staged files
   (`66f3ca5e...`, `223283c2...`, `9cbc8826...`), 181 / 181 / 128 pages each equal to fill time. `ShmemPages` shows
   Source zram on exactly those pages. `linux.zram.YaraScan` with `fileless_toy.yar` finds `$c2` 768 and `$key` 769 per
-  payload (equal to truth), each with owner PID and exact VA, the ELF page 139 hits (`$c2`, `$key`, `$banner`) owned by
-  the shmem file, and the blob's `$c2` 16 / `$key` 16 / `$magic` 128 on pages 0, 8, ..., 120. Every staged slot has an
+  payload (equal to truth), each with owner PID and exact VA, 3 hits on file page 139 of each ELF (`$c2`, `$key`,
+  `$banner`) owned by the shmem file, and in the blob `$magic` on all 128 pages and `$c2` and `$key` on the 16 pages
+  0, 8, ..., 120. Every staged slot has an
   owner and the cgroup `/system.slice/zfl-stager.service`. Truth for all of it is in `F-fedora44.truth.tar.xz`
   (`fileless/state.json`, `truth.json`, `verify.json`, `vol/analysis.json`).
 - SHA-256 of the raw image: `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7`. Uses the ISF

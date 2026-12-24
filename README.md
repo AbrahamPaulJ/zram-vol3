@@ -10,7 +10,8 @@ slot** (process and address, or file and page, plus its memory cgroup).
 
 Prior work: Richard and Case (DFRWS 2014) made compressed pages readable in Volatility 2 on Mac OS X
 and on Linux 3.11 zswap (LZO pages in zbud storage); they did not cover zram or zsmalloc. New here:
-zram on zsmalloc, Volatility 3, a layer transparent to every plugin across three kernel eras,
+zram on zsmalloc, Volatility 3, a layer transparent to every plugin across five kernel versions
+(5.15 to 7.0, each layout read from the image's own symbol file, so no list of supported builds),
 current compressors, tmpfs, `/dev/shm` and memfd recovery, and an owner for every slot ("Prior
 work" below).
 
@@ -19,14 +20,14 @@ Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
 
 | What the investigator asks | Stock | With this entry | Ground truth (guest) |
 |---|---|---|---|
-| Attacker's bash history (sample D, Ubuntu's default zram configuration) | 0 of 14 commands | **14 of 14**, with timestamps | 14 typed |
+| Attacker's bash history (sample D, the defaults of Ubuntu's `systemd-zram-generator` package) | 0 of 14 commands | **14 of 14**, with timestamps | 14 typed |
 | YARA rule on an idle implant (D) | 70 hits | **4,006** | 4,006 |
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
-| Fileless payloads on stock Fedora 44 (sample F, Cloud image, zram as Fedora ships it): memfd-launched ELF (PUMAKIT style), deleted `/dev/shm` ELF (BPFDoor style), tmpfs blob; pages equal to the staged files | 0 of 490; memfd not listed | **490 of 490**, file SHA-256 equal | 490 staged, all in zram |
+| Fileless payloads on stock Fedora 44 (sample F, Cloud image, zram as Fedora ships it; pages pushed out by `stress-ng`, then a `memory.reclaim` on the stager's unit): memfd-launched ELF (PUMAKIT style), deleted `/dev/shm` ELF (BPFDoor style), tmpfs blob; pages equal to the staged files | 0 of 490; memfd not listed | **490 of 490**, file SHA-256 equal | 490 staged, all in zram |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 (19 staged files) | 0 of 10 memfds listed, 0 swapped pages | **9,579 of 9,579** pages, 7,971 from zram | fill-time SHA-256 |
 | Swapped process pages on four kernels (LZO-RLE, LZ4, Zstandard) | unreadable | **49,448 of 49,448** | fill-time SHA-256 and pagemap |
 | Owner of each swapped page, seven images | not available | **57,419 of 57,419** | marker PID and address, file and index |
-| Side effects on an image without zram (37 stock plugins) | | 37 of 37 identical | |
+| Side effects on an image without zram (37 stock plugins; that image is not in the download set) | | 37 of 37 identical | |
 
 Reach: swap on zram is on by default on Fedora (since Fedora 33), ChromeOS, Pop!_OS, Bazzite,
 CachyOS and, since its Debian 13 based release, Raspberry Pi OS; Amazon Linux 2023 turns it on for
@@ -37,21 +38,36 @@ the paper, "Where zram is deployed"). Servers mostly do not use it (Ubuntu, Debi
 no extra step: add `-p zram-vol3/plugins` (x86-64 images today).
 
 The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)); its last section
-says why this entry should win. Every number below comes from a file in `results/` (see
-"Reproducing the numbers").
+says why this entry should win. Every measured result below comes from a file in `results/` or
+from the samples' truth archives (see "Reproducing the numbers").
 
 ## Quick start (sample D)
 
+From an empty folder on Linux or WSL (Windows: the notes under "Install"). Sample D with its
+symbol file is 306,062,764 + 3,334,976 bytes to download and 2,164,459,643 bytes once unpacked:
+
 ```
+python3 -m venv venv && . venv/bin/activate
+pip install volatility3==2.28.2 lz4 zstandard yara-python
+git clone https://github.com/AbrahamPaulJ/zram-vol3
+for f in SHA256SUMS D-6.8.elf.xz D-6.8.truth.tar.xz 6.8.0-147-generic.json.xz toy_implant.yar; do
+  curl -fLO https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/$f; done
+grep -E 'D-6.8|6.8.0-147|toy_implant' SHA256SUMS | sha256sum -c
+xz -d D-6.8.elf.xz && mkdir -p S/68 && cp 6.8.0-147-generic.json.xz S/68/
+
 vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Devices
 vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.bash.Bash --pid 1436
 vol -p zram-vol3/plugins -s S -f D-6.8.elf --zram-disable linux.bash.Bash --pid 1436   # the stock view
 vol -p zram-vol3/plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700
 ```
 
-Setup (`pip install`, the sample files and the symbol folder `S`) is under "Install" and "Samples
-and symbols" below. `--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
-time is Volatility loading the symbol file (timings in the next section).
+`linux.bash.Bash` prints the attacker's 14 commands (and one row of heap data, explained in the
+next section); the stock run prints none of them.
+`--zram-disable` is an automagic option, so it goes before the plugin name. Most of each run's
+time is Volatility loading the symbol file (timings in the next section). On your own image the
+commands are the same once its symbol file includes zram's types (one `dwarf2json` command, under
+"Samples and symbols"). The other eight samples, Windows and `develop` are under "Install" and
+"Samples and symbols".
 
 ## Before / after on a realistic image (sample D)
 
@@ -81,7 +97,7 @@ Volatility shows none of this.
 
 Timings (`results/timings.tsv`): wall time of the whole `vol` run, WSL 2 with 8 cores, two
 interleaved runs each, same cache. "Earlier" is this layer before the speed fix (commit `c66d276`);
-every variant printed the same rows.
+the earlier and the current layer printed identical output.
 
 | Plugin | Stock | With the layer | Earlier version of the layer |
 |---|---|---|---|
@@ -91,8 +107,9 @@ every variant printed the same rows.
 | `linux.zram.Coverage --pid 1396` on sample A | | 20.3 / 19.7 s | 55.2 / 53.8 s |
 
 With the layer, bash also has work stock does not: it parses the 15 recovered entries from heap pages
-that stock reads as missing. About 1 s is fixed cost: finding the swap areas and then making
-Volatility forget the types it resolved for that (see "No side effects" below).
+that stock reads as missing. Between 1 and 2 s is fixed cost (the `linux.pslist` row): finding the
+swap areas and then making Volatility forget the types it resolved for that (see "No side effects"
+below).
 
 Memory use (`results/peak_memory_D-6.8.json`, `tools/peak_memory.py`): `linux.vmayarascan` over
 every process of sample D peaks at **843 MiB resident with the layer, 1,041 MiB with stock
@@ -110,7 +127,7 @@ every output line (`results/side_effects.json`):
 
 | Image | Identical | Differ | What differs |
 |---|---|---|---|
-| a 6.8 image without zram | 37 of 37 | 0 | |
+| a 6.8 image without zram (the kernel of sample D; `sample1` in the results file; not in the download set) | 37 of 37 | 0 | |
 | sample D | 33 of 37 | 4 | lines added, none lost: `linux.bash.Bash` +15 rows (the recovered history); `linux.envars.Envars` +7 lines, the environment of `(sd-pam)` (PID 869), whose stack page is in zram; `linux.library_list.LibraryList` 78 lines stock, 313 with the layer. `linux.malware.malfind.Malfind` lists the same regions; 4 hexdump lines that stock shows as zeros now show the page's bytes |
 
 - The kernel layer keeps the class the framework chose: QEMU dumps get a plain `Intel32e` from the
@@ -140,8 +157,12 @@ layer above cannot reach it, and neither can stock Volatility:
 
 `linux.zram.ShmemFiles` lists every file on every shmem superblock (tmpfs mounts, `/dev/shm`,
 memfds, SysV shared memory, shared anonymous memory) with its holder PIDs, and `--dump` rebuilds
-the file from its resident pages and the pages decompressed from zram. `linux.zram.ShmemPages`
-gives the source of each page (resident, zram, swap cache, disk swap).
+the file from its resident pages and the pages decompressed from zram. A partial file is
+never passed off as whole: each row counts the pages that were resident, swapped, recovered and
+unreadable, and the holes (pages never allocated); `--dump` writes zeros for holes and unreadable
+pages, and the file's SHA-256 is printed only when no page was unreadable. `linux.zram.ShmemPages`
+gives the source of each page (resident, zram, swap cache, disk swap, unreadable) and its own
+SHA-256.
 
 Evaluated on three probe images: a process in its own systemd unit writes six objects (a 2 MiB
 memfd, a memfd holding an ELF, a closed `/dev/shm` file, a file on a fresh tmpfs, a 4 MiB memfd and
@@ -175,7 +196,7 @@ vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemPages --pid 15
 `linux.zram.Slots` reads every used slot of every zram device without starting from a process and
 names its owner: the process and virtual address whose swap PTE points at it, or the shmem file
 and page index whose XArray holds it, and the memory cgroup the slot was charged to (`swap_cgroup`,
-in every layout from 6.1 on, and Fedora's `mem_cgroup_ids`; 7.2 removed `swap_cgroup_ctrl` in commit
+in every layout from 5.15 on, and Fedora's `mem_cgroup_ids`; 7.2 removed `swap_cgroup_ctrl` in commit
 4e8e1c498de9, so from 7.2 the cgroup column is `NotAvailable`). `linux.zram.YaraScan` runs a YARA
 rule over every slot and prints each hit with that owner. `tools/check_owners.py`
 (`results/check_owners_*.json`):
@@ -188,9 +209,10 @@ rule over every slot and prints each hit with that owner. `tools/check_owners.py
 | J (5.15), marker PID 1297 | **12,103 / 12,103** | 12,103 | same |
 | U3 probes 6.1 / 6.8 / 7.0, file + page index | **2,048 / 2,560 / 3,363**, all | all | `/system.slice/u3probe.service` |
 
-Of the 73,736 used slots on these seven images, 73,735 have an owner; the remaining one (on the 6.1
-probe, charged to the probe's cgroup) is referenced by no PTE and no file, and is reported as
-`unattributed` (cause not traced). Slot 0 of each device is reported as the swap header.
+Of the 73,736 used slots on these seven images, 73,735 are accounted for: a process or a shmem
+file owns each, except 15 that are swap headers (slot 0 of each device). The remaining one (on the
+6.1 probe, charged to the probe's cgroup) is referenced by no PTE and no file, and is reported as
+`unattributed` (cause not traced).
 
 YARA over every slot of sample D (`tools/check_yara.py`, `results/check_yara_D-6.8.json`):
 `linux.zram.YaraScan` finds **3,936** hits, each with its process owner. Stock
@@ -225,7 +247,7 @@ Tested on Ubuntu 24.04 (WSL 2), Python 3.12, in a fresh virtual environment, wit
 python3 -m venv venv && . venv/bin/activate
 pip install volatility3==2.28.2 lz4 zstandard yara-python
 # or, for develop: pip install git+https://github.com/volatilityfoundation/volatility3@develop lz4 zstandard yara-python
-git clone <this repository> zram-vol3
+git clone https://github.com/AbrahamPaulJ/zram-vol3
 ```
 
 - `lz4` and `zstandard` are optional: without `lz4` a pure-Python LZ4 decoder is used; without
@@ -239,7 +261,9 @@ git clone <this repository> zram-vol3
   and `vol` commands. Windows has no `sha256sum` or `xz`: check a download with
   `Get-FileHash -Algorithm SHA256 FILE`, decompress an image with 7-Zip or
   `python -c "import lzma, shutil; shutil.copyfileobj(lzma.open('D-6.8.elf.xz'), open('D-6.8.elf', 'wb'))"`,
-  and unpack a truth archive with the built-in `tar -xJf`. The `tools/*.sh` scripts need bash (WSL).
+  and unpack a truth archive with the built-in `tar -xJf` (on sample F's archive `tar` reports two
+  errors: two links under `vol/u3dir` point outside the archive; every file is extracted and
+  nothing reads those links). The `tools/*.sh` scripts need bash (WSL).
 
 ## Samples and symbols
 
@@ -253,9 +277,9 @@ output to expect: [`docs/samples.md`](docs/samples.md).
 ```
 # every file (total size below the sample table):
 gh release download samples-2026-12 --repo AbrahamPaulJ/zram-vol3 && sha256sum -c SHA256SUMS
-# or one sample without gh, for example D with its ISF and truth:
+# or one sample without gh, for example D with its ISF and truth (the Quick start does this):
 for f in SHA256SUMS D-6.8.elf.xz D-6.8.truth.tar.xz 6.8.0-147-generic.json.xz toy_implant.yar; do
-  curl -LO https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/$f; done
+  curl -fLO https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/$f; done
 grep -E 'D-6.8|6.8.0-147|toy_implant' SHA256SUMS | sha256sum -c
 ```
 
@@ -308,9 +332,9 @@ summed in `results/real_images.json`):
   (`encodings_index_above_0`).
 - The swap cache was checked for every swapped page: 0 hits (the marker was idle). On 7.0 the swap
   cache is the per-cluster swap table, read as such.
-- `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C, D and J (pages stored,
-  same-filled, huge, compressed bytes, pool pages): `results/real_images.json` (B, C, J) and
-  `results/before_after.json` (A, D).
+- `linux.zram.Devices` equals the guest's `mm_stat` on every device of A, B, C, D and J (same-filled,
+  huge, compressed bytes, pool pages; on B, C and J also pages stored): `results/real_images.json`
+  (B, C, J) and `results/before_after.json` (A, D).
 - Read rate: swapped pages read cold through the process layer, page walk included. B and C shared
   the machine with other Volatility jobs, so treat the column as indicative.
 
@@ -341,8 +365,8 @@ Details: paper, "Version-specific findings".
 
 | Part | State |
 |---|---|
-| Kernels on real images | 5.15 (Ubuntu 22.04), 6.1 (Debian 12), 6.8 (Ubuntu 24.04), 7.0 (Ubuntu 24.04 HWE): every marker page verified (above) |
-| Kernels on synthetic tests only | 9 synthetic kernel eras from 5.15 to 7.x, including 46-bit physical address builds and the obj encoding of 7.3+ |
+| Kernels on real images | 5.15 (Ubuntu 22.04), 6.1 (Debian 12), 6.8 (Ubuntu 24.04), 7.0 (Ubuntu 24.04 HWE): every marker page verified (above). 6.19 (Fedora 44, sample F): every staged file and buffer page verified, and its own 16,384-page marker (`vol/check_truth.txt` in the sample's truth archive) |
+| Kernels in synthetic tests | 9 synthetic kernel eras from 5.15 to 7.x, including 46-bit physical address builds and the obj encoding of 7.3+ |
 | Pure-Python LZO1X and LZO-RLE decoder | Written from the kernel's `Documentation/staging/lzo.rst`. Passes the vectors from the kernel's own `lib/lzo/lzo1x_compress.c` (built as a userspace harness) and from liblzo2 |
 | lz4 / lz4hc, zstd, deflate | `lz4` package or a pure-Python block decoder; `zstandard` (or `compression.zstd` on Python 3.14+); `zlib`. A missing package is reported, never guessed |
 | x86_64 swap PTE decoding | `__swp_type` / `__swp_offset` with the L1TF inverted offset |
@@ -356,21 +380,27 @@ Details: paper, "Version-specific findings".
 
 ## Still needs a real image
 
-- Recompression and writeback: all our samples have both off (none of the three kernel builds sets
-  `CONFIG_ZRAM_MULTI_COMP`, and no sample has a backing device); unit-tested only. These are the
-  defaults elsewhere: Fedora's and Arch's kernel configs set `CONFIG_ZRAM_MULTI_COMP=y` and
+- Recompression and writeback: no sample uses either, so both are unit-tested only. None of the
+  four lab kernels sets `CONFIG_ZRAM_MULTI_COMP`; Fedora's kernel (sample F) does, but no
+  recompression algorithm is configured there, and no sample has a backing device. Both are
+  compiled in elsewhere too: Fedora's and Arch's kernel configs set `CONFIG_ZRAM_MULTI_COMP=y` and
   `CONFIG_ZRAM_WRITEBACK=y` (Arch also defaults to zstd), and ChromeOS enables recompression (lz4)
   and writeback by default (paper, "Where zram is deployed").
-- A swap cache hit on a real image, the 7.1 swap table's PFN entries and a folio caught before
-  `PG_uptodate` (unit-tested on synthetic kernels; on real images only the "not in the swap cache"
-  case occurs).
+- A page read from the swap cache and checked against guest truth. On the lab images only the
+  "not in the swap cache" case occurs. On sample F (the 6.19 swap table) `linux.zram.Slots` finds
+  two slots whose only owner is a swap cache folio; their content was not scored against guest
+  truth. The 7.1 swap table's PFN entries and a folio caught before `PG_uptodate` are unit-tested
+  only.
 - Kernels built without `CONFIG_X86_5LEVEL` (46-bit zsmalloc layouts), and 7.3 or later:
   unit-tested only.
-- shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache, a
-  slot with two owners (a swapped page shared after `fork`), SysV and shared anonymous memory with
-  swapped pages, shmem pages on disk swap or written back, and a YARA hit inside a shmem file on
-  the probe images (sample D has none). The stock Fedora 44 sample now covers Fedora's
-  `mem_cgroup_ids` (6.19) and YARA hits in staged shmem files (`results/fileless_F-fedora44.json`).
+- shmem and owner paths no sample hits (each has a unit test): a shmem page in the swap cache,
+  SysV and shared anonymous memory with swapped pages, shmem pages on disk swap or written back,
+  and a YARA hit inside a shmem file on the probe images (sample D has none). The stock Fedora 44
+  sample covers Fedora's `mem_cgroup_ids` (6.19) and YARA hits in staged shmem files
+  (`results/fileless_F-fedora44.json`). It also has 21 slots with two owners (the same address in
+  two `sshd-session` processes, as `fork` leaves a shared swapped page): `linux.zram.Slots` lists
+  both owners of each, but no guest truth was recorded for them, so that path is exercised there
+  and not scored.
 - `linux.zram.YaraScan` scans each slot as its own page, so a string split across two swapped pages
   is missed (VmaYaraScan finds it; 0 such hits on sample D). Holder PIDs come from fd tables and
   mappings only.
@@ -396,13 +426,22 @@ the field the sentence names.
 All in WSL / Linux, from the repository root, with the venv of "Install" active (`../venv`).
 `S` = symbol directory of the sample's kernel (`S/68` for A and D), `T` = directory holding the
 truth folders, both as unpacked by `docs/samples.md`; give the images, `S` and `T` with their real
-paths (for example `../S` if they sit next to the clone):
+paths (for example `../S` if they sit next to the clone).
+
+Run `check_claims.py` first, on the results as committed. Each command after it rewrites its
+result file: the counts come out the same, but times, rates and peak memory are those of your
+machine, so `check_claims.py` run again afterwards reports the README's timings as untraced (the
+test time of `repo_facts.py`, for one). These need no image: `check_claims.py`, `real_images.py`,
+`u1u3_summary.py` and the two commands for sample F (they read `results/` and the truth folders
+only), and `repo_facts.py` and `bench_codecs.py` (they measure the tests and the codecs again).
 
 ```
+python3 tools/check_claims.py
 python3 tools/check_truth.py A-6.8.elf S T/A-6.8/marker.json --json results/check_truth_A-6.8.json
 python3 tools/check_truth.py B-7.0.0-43.elf S T/B-7.0.0-43/marker.json --json results/check_truth_B-7.0.0-43.json
 python3 tools/check_truth.py C-6.1.elf S T/C-6.1/marker.json --json results/check_truth_C-6.1.json
-vol -q -p plugins -s S -f B-7.0.0-43.elf linux.zram.Devices > results/B-7.0.0-43.linux.zram.Devices.txt   # and C
+python3 tools/check_truth.py J-5.15.elf S T/J-5.15/marker.json --json results/check_truth_J-5.15.json
+vol -q -p plugins -s S -f B-7.0.0-43.elf linux.zram.Devices > results/B-7.0.0-43.linux.zram.Devices.txt   # and C, J
 python3 tools/real_images.py results/real_images.json --truth T
 vol -q -p plugins -s S -f D-6.8.elf linux.zram.Coverage --pid 1436 1462 700 > results/D-6.8.linux.zram.Coverage.txt
 python3 tools/before_after.py --vol ../venv/bin/vol --symbols S --scenario D-6.8.elf T/D-6.8 \
@@ -411,7 +450,7 @@ python3 tools/bash_rows.py D-6.8.elf S T/D-6.8 1436 --json results/bash_rows_D.j
 python3 tools/side_effects.py --vol ../venv/bin/vol --symbols S --sample D=D-6.8.elf \
     --sample sample1=NON_ZRAM.elf --work WORK --out results/side_effects.json
 tools/time_plugins.sh ../venv/bin/vol S D-6.8.elf A-6.8.elf toy_implant.yar results/timings.tsv
-# U3 and U1 (CACHE: a Volatility cache directory for these runs; 6.1 and 6.8 as 7.0, B and C as A)
+# U3 and U1 (CACHE: a Volatility cache directory for these runs; 6.1 and 6.8 as 7.0; B, C and J as A)
 python3 tools/check_shmem.py U3-probe-7.0.elf S T/U3-probe-7.0 --cache-path CACHE --json results/check_shmem_U3-probe-7.0.json
 python3 tools/check_owners.py A-6.8.elf S --marker T/A-6.8/marker.json --cache-path CACHE --json results/check_owners_A-6.8.json
 python3 tools/check_owners.py U3-probe-7.0.elf S --probe T/U3-probe-7.0 --cache-path CACHE --json results/check_owners_U3-probe-7.0.json
@@ -423,17 +462,22 @@ python3 tools/check_fileless.py T/F-fedora44 T/F-fedora44/vol
 python3 tools/fileless_summary.py T/F-fedora44 results/fileless_F-fedora44.json
 python3 tools/repo_facts.py results/repo_facts.json
 python3 tools/bench_codecs.py --json results/bench_codecs.json
-python3 tools/check_claims.py
 ```
 
-`tools/package_samples.sh` builds the download set (xz images, ISFs, truth archives, `SHA256SUMS`)
-and writes `results/samples_release.tsv`; `tools/render_paper.py` renders `docs/paper.pdf` from
+Three result files have no command above: `before_after_develop.json` is `before_after.py` run
+with a venv that holds `develop`, and `perf_review_fixes.json` and `timings_review_fixes.tsv`
+compare the code before and after the review fixes on one machine (paper, Appendix B).
+
+`tools/package_samples.sh` builds the download set for samples A to D and the three U3 probes (xz
+images, ISFs, truth archives, `SHA256SUMS`) and writes `results/samples_release.tsv`; F and J were
+added to the set by hand afterwards. `tools/render_paper.py` renders `docs/paper.pdf` from
 `docs/paper.md`.
 
 ## Tests
 
 `python -m pytest` (no image needed): 789 tests, all passing in 10.8 s (`results/repo_facts.json`,
-fields `tests_passed` and `tests_seconds`; WSL 2, Python 3.12.3, Volatility 3 2.28.2). They cover the codecs (vectors from real
+fields `tests_passed` and `tests_seconds`; WSL 2, Python 3.12.3, Volatility 3 2.28.2; on Windows
+with Python 3.11 the same 789 pass, more slowly). They cover the codecs (vectors from real
 compressors), swap PTEs, synthetic kernel eras (5.15 to 7.x, flag layouts, table entry layouts, obj
 encodings, spanning / huge / same-filled / written-back slots, the 7.0 swap table), the layers, the
 automagic, `--save-config` reload and the swap cache (XArray, large folios, retry and zero
@@ -456,7 +500,8 @@ length 88, its lint set plus import order, bugbear and no prints).
   recovered pages, with no framework patch; and the shmem reader and slot owners find evidence
   that is on no disk and in no page table.
 - **Checked, not asserted**: every result is scored against ground truth recorded inside the
-  guest, and every number here traces to `results/`. The full argument is the last section of
+  guest, and every number here traces to `results/` or to a sample's truth archive. The full
+  argument is the last section of
   [`docs/paper.md`](docs/paper.md), "Why this entry should win"; it builds on Richard and Case
   (below).
 
@@ -475,17 +520,20 @@ This entry takes that idea and that goal from them. What is new here:
 - **Transparent to every existing plugin**: the swapped page is produced inside the kernel layer's
   translation, so `bash`, `psaux`, `envars`, `vmayarascan`, `proc.Maps --dump` and the rest read it
   with no change (the 2014 Linux support reached plugins through a rewritten `linux_dump_maps`).
-- **Three kernel eras on real images** (6.1, 6.8, 7.0), checked page by page against hashes
-  recorded in the guest, with the layout read from the ISF and every object verified against the
-  kernel's own header tag.
+- **Five kernel versions on real images** (5.15, 6.1, 6.8, 6.19, 7.0), checked page by page against
+  hashes recorded in the guest, with the layout read from the ISF and every object verified against
+  the kernel's own header tag.
 - **Current compressors**: LZO-RLE (the kernel default since 5.1, which general LZO libraries do
   not decode), LZ4 and Zstandard, plus a clean-room pure-Python LZO and LZO-RLE decoder.
 - **Memory no page table reaches**: tmpfs, `/dev/shm` and memfd files rebuilt from their swap
   entries (including 7.0's 2 MiB entries), and an owner and cgroup for every zram slot, so YARA
   over the whole device reports who held each hit.
 
-The crash utility also reads zram pages in kernel crash dumps, inside its interactive commands;
-see the paper's "Related work" for it and for Windows compressed-memory work in Volatility.
+Outside Volatility, the crash utility reads zram pages in kernel crash dumps inside its
+interactive commands, and OpenLinuxAnalysisKit, a crash extension for Android (arm64) dumps, has
+commands that read a process's zram pages and its shared-memory pages swapped to zram (`lp zram`,
+`lp shmem`; from its documentation, we have not run it). See the paper's "Related work" for both
+and for Windows compressed-memory work in Volatility.
 
 ## AI disclosure
 
@@ -493,7 +541,8 @@ This entry was developed with Claude Code (Anthropic) as a coding and writing as
 draft code, tests and this text, read kernel source across versions, and build the sample
 pipeline. The author reviewed every line of code and text, understands it, and is responsible for
 it. Every result is measured from the shipped samples against ground truth recorded inside the
-guest; no output, sample or number was generated by a model.
+guest (one exception: the side-effect check on an image without zram, which is not in the download
+set); no output, sample or number was generated by a model.
 
 ## Licence
 
