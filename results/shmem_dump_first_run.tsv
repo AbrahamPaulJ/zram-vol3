@@ -1,0 +1,18 @@
+# ShmemFiles --dump on the three U3 probes, whole vol run, 2026-12-30, commit 2b07b46; old = plugins/ of fd7f30c, before the last four plugin commits
+# first = empty Volatility cache folder; the four warm runs follow it, old and new code in turn; every run wrote the same file count and total bytes
+kernel	cache	code	seconds	files	bytes
+6.1	first	new	126.4	280	12766670
+6.1	warm	old	16.8	280	12766670
+6.1	warm	new	16.4	280	12766670
+6.1	warm	old	16.5	280	12766670
+6.1	warm	new	16.5	280	12766670
+6.8	first	new	219.6	427	16881352
+6.8	warm	old	36.7	427	16881352
+6.8	warm	new	35.1	427	16881352
+6.8	warm	old	38.3	427	16881352
+6.8	warm	new	32.0	427	16881352
+7.0	first	new	281.9	423	17928905
+7.0	warm	old	34.5	423	17928905
+7.0	warm	new	31.5	423	17928905
+7.0	warm	old	31.1	423	17928905
+7.0	warm	new	31.4	423	17928905

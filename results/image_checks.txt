@@ -1,0 +1,53 @@
+zram-vol3 image checks: head 2b07b46, 2026-12-31 01:03 to 01:03, 0 min
+RESULT: PASS, 35 of 35 checks
+
+        check                                     now                                                       published
+PASS    Quick start 1, zram.Devices               lzo-rle / 378 / 9 / 9931842 / 2920                        lzo-rle / 378 / 9 / 9931842 / 2920
+PASS    Quick start 2, bash.Bash                  15 rows, 14 typed commands                                15 rows, 14 typed commands
+PASS    Quick start 3, the same, stock            0 rows, 0 typed commands                                  0 rows, 0 typed commands
+PASS    Quick start 4, zram.Coverage              recovered 329 of 329 / 427 of 427 / 1305 of 1305          recovered 329 of 329 / 427 of 427 / 1305 of 1305
+PASS    shmem files, U3-probe-6.1                 3,109/3,109 pages, 2,048/2,048 zram, 3,109 state, 6 files 3,109/3,109 pages, 2,048/2,048 zram, 3,109 state, 6 files
+PASS    shmem files, U3-probe-6.8                 3,107/3,107 pages, 2,560/2,560 zram, 3,107 state, 6 files 3,107/3,107 pages, 2,560/2,560 zram, 3,107 state, 6 files
+PASS    shmem files, U3-probe-7.0                 3,363/3,363 pages, 3,363/3,363 zram, 3,363 state, 7 files 3,363/3,363 pages, 3,363/3,363 zram, 3,363 state, 7 files
+PASS    old and new code, J-5.15                  402 files, 260 pages, 0 lost parts, 0 unreadable          the same output, 0 lost
+PASS    old and new code, U3-probe-6.1            280 files, 3,238 pages, 0 lost parts, 0 unreadable        the same output, 0 lost
+PASS    old and new code, U3-probe-6.8            427 files, 3,379 pages, 0 lost parts, 0 unreadable        the same output, 0 lost
+PASS    old and new code, D-6.8                   415 files, 266 pages, 0 lost parts, 0 unreadable          the same output, 0 lost
+PASS    old and new code, F-fedora44              385 files, 4,781 pages, 0 lost parts, 0 unreadable        the same output, 0 lost
+PASS    old and new code, U3-probe-7.0            423 files, 4,629 pages, 0 lost parts, 0 unreadable        the same output, 0 lost
+PASS    sample D, bash                            0 -> 14 of 14 commands, 15 rows                           0 -> 14 of 14 commands, 15 rows
+PASS    sample D, VmaYaraScan                     70 -> 4,006 of 4,006 strings                              70 -> 4,006 of 4,006 strings
+PASS    sample D, proc.Maps --dump                2,381 -> 3,671 of 6,301 pages                             2,381 -> 3,671 of 6,301 pages
+PASS    sample D, zram.Coverage                   recovered 427 of 427 / 1,305 of 1,305 / 329 of 329        recovered 427 of 427 / 1,305 of 1,305 / 329 of 329
+PASS    sample D, psaux, envars                   identical, identical                                      identical, identical
+PASS    sample D, zram.Devices                    2,920 pool pages, = mm_stat                               2,920 pool pages, = mm_stat
+PASS    sample D, the image itself                ec6f439ba83c345f...                                       ec6f439ba83c345f...
+PASS    sample A, zram.Devices                    1,707, 1,714, 1,632 pool pages, = mm_stat                 1,707, 1,714, 1,632 pool pages, = mm_stat
+PASS    sample A, the image itself                884503350cc40b2c...                                       884503350cc40b2c...
+PASS    sample D, bash rows explained             427/427 swap entries, 21/21 strings, 15 rows              427/427 swap entries, 21/21 strings, 15 rows
+PASS    slot owners, A-6.8                        12,260/12,260 owner, 12,260 hash, 14,851 slots            12,260/12,260 owner, 12,260 hash, 14,851 slots
+PASS    slot owners, B-7.0.0-43                   12,285/12,285 owner, 12,285 hash, 14,866 slots            12,285/12,285 owner, 12,285 hash, 14,866 slots
+PASS    slot owners, C-6.1                        12,800/12,800 owner, 12,800 hash, 15,283 slots            12,800/12,800 owner, 12,800 hash, 15,283 slots
+PASS    slot owners, J-5.15                       12,103/12,103 owner, 12,103 hash, 14,723 slots            12,103/12,103 owner, 12,103 hash, 14,723 slots
+PASS    slot owners, U3-probe-6.1                 2,048/2,048 owner, 2,048 hash, 5,540 slots                2,048/2,048 owner, 2,048 hash, 5,540 slots
+PASS    slot owners, U3-probe-6.8                 2,560/2,560 owner, 2,560 hash, 3,073 slots                2,560/2,560 owner, 2,560 hash, 3,073 slots
+PASS    slot owners, U3-probe-7.0                 3,363/3,363 owner, 3,363 hash, 5,400 slots                3,363/3,363 owner, 3,363 hash, 5,400 slots
+PASS    37 stock plugins, layer on and off        33 identical, 4 differs                                   33 identical, 4 differs
+PASS      bash.Bash                               4 -> 19 lines, differs                                    4 -> 19 lines, differs
+PASS      envars.Envars                           250 -> 257 lines, differs                                 250 -> 257 lines, differs
+PASS      library_list.LibraryList                78 -> 313 lines, differs                                  78 -> 313 lines, differs
+PASS      malware.malfind.Malfind                 9 -> 9 lines, differs                                     9 -> 9 lines, differs
+
+Seconds per vol run (information only)    now  published
+  ShmemFiles --dump 6.1            129.2      19.6
+  ShmemPages 6.1                    17.2      18.2
+  ShmemFiles --dump 6.8            217.2      40.8
+  ShmemPages 6.8                    27.6      28.3
+  ShmemFiles --dump 7.0            250.7      37.9
+  ShmemPages 7.0                    41.4      33.9
+  bash on D, layer off              11.8      14.2
+  bash on D, layer on               15.1      19.5
+  vmayarascan on D, layer off       12.4      20.2
+  vmayarascan on D, layer on        14.9      21.8
+  pslist on D, layer off            12.1      15.4
+  pslist on D, layer on             14.1      17.0

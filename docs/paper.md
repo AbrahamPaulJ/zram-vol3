@@ -45,6 +45,7 @@ Same Volatility 3 2.28.2, same command; "stock" adds `--zram-disable`.
 | YARA rule on an idle implant (D) | 70 hits | 4,006 | 4,006 |
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | 3,671 | 2,419 resident, 1,305 swapped |
 | Fileless payloads on stock Fedora 44 (sample F; pages pushed out by `stress-ng`, then a `memory.reclaim` on the stager's unit): pages equal to the staged files | 0 of 490; memfd not listed | 490 of 490 | 490 staged, all in zram |
+| A real red-team agent on the same stock Fedora 44 (sample M): the unmodified Merlin agent (GPLv3) run fileless from a memfd | memfd not listed; `proc.Maps --dump` does not reproduce it | rebuilt byte-exact, file SHA-256 equal to the real binary (3,073 of 3,095 pages from zram) | the real agent, SHA-256 `cee7b2ea…` |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 | 0 of 10 memfds listed, 0 swapped pages | 9,579 of 9,579 pages, 7,971 from zram | fill-time SHA-256 |
 | Swapped process pages, four kernels | unreadable | 49,448 of 49,448 | fill-time SHA-256 and pagemap |
 | Owner of each swapped page | not available | 57,419 of 57,419 | marker PID and address, file and index |
@@ -1017,6 +1018,7 @@ sums, at <https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12
 | U3 probe 6.8 | Ubuntu 24.04, `6.8.0-147-generic` | as above | as above |
 | U3 probe 7.0 | Ubuntu 24.04 HWE, `7.0.0-43-generic` | as above | as above, and 2 MiB swap entries |
 | F | Fedora 44, `6.19.10-300.fc44.x86_64` | Fedora's `zram-generator-defaults`: one device, lzo-rle, 1.9 GiB | scenario: fileless staging on a stock distro (`results/fileless_F-fedora44.json`) |
+| M | Fedora 44, `6.19.10-300.fc44.x86_64` | as F | scenario: a real red-team agent (Merlin, GPLv3) run fileless from a memfd, recovered byte-exact from zram (`results/merlin_M-fedora44.json`) |
 
 | Sample | Image bytes | SHA-256 |
 |---|---|---|
@@ -1028,6 +1030,7 @@ sums, at <https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12
 | U3 probe 6.8 | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | U3 probe 7.0 | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | F | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| M | 2,164,459,643 | `5bd2974b1bf90297e4b5a38813f3bd0d834a851b785fc53427ac0cc7cc57a842` |
 | J | 2,164,459,643 | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
 The current Ubuntu HWE kernel when B was made was 7.0.0-44, for which no debug symbol package had
@@ -1330,7 +1333,8 @@ Ubuntu's defaults (`shmem_enabled` never, no `huge=` on `/dev/shm`) mean large s
 are a non-default case on Ubuntu, but one any administrator can switch on.
 
 `ShmemFiles --dump` took 19.6 / 40.8 / 37.9 s and `ShmemPages` 18.2 / 28.3 / 33.9 s for the whole
-`vol` run (6.1 / 6.8 / 7.0, warm symbol cache).
+`vol` run (6.1 / 6.8 / 7.0, warm symbol cache). The first run on a kernel, while Volatility builds that
+cache, took 126.4 / 219.6 / 281.9 s for the dump (`results/shmem_dump_first_run.tsv`).
 
 ### 6.9 Results: slot owners and YARA over slots
 
@@ -1418,6 +1422,42 @@ of the running payload for the two ELFs, `linux.pagecache.InodePages` for the bl
 
 The payloads are benign stand-ins that reproduce the staging pattern, not real malware, and the
 image is a consistent QEMU dump (section 7.1).
+
+### 6.11 Results: a real red-team agent recovered from zram (sample M)
+
+Sample M is the same stock Fedora 44 image as F (kernel `6.19.10-300.fc44.x86_64`, zram as Fedora
+ships it), with one change: the fileless payload is a real, unmodified, publicly released
+post-exploitation tool, not a benign stand-in. It is the Merlin agent (`Ne0nd0g/merlin-agent`,
+`merlinAgent-Linux-x64`, GPLv3, 12,673,148 bytes, SHA-256 `cee7b2ea…`). The agent is run fileless:
+`memfd_create`, the agent's bytes written to the fd, then `execveat(fd, AT_EMPTY_PATH)` in a child,
+which runs as `/memfd:mrl-tgt (deleted)`; the child's `/proc/<pid>/exe`, re-read, hashes equal to
+the staged bytes, so the running process is the agent and no file is on disk. A forced
+`memory.reclaim` on its unit pushes the memfd's pages to zram. The agent beacons to a dead local
+address with a long sleep and the guest has no route out; it was run only inside the throwaway offline
+VM. The agent is the unmodified Merlin agent, which is GPLv3 and publicly available upstream; because
+recovering it is the point, sample M's memory image necessarily contains its pages, so publishing the
+image redistributes the unmodified GPLv3 work, done with attribution and a pointer to the upstream
+source (github.com/Ne0nd0g/merlin-agent). It is not part of the entry's own code and is not shipped as
+a standalone binary. Every number here is from `results/merlin_M-fedora44.json` (truth: `state.json`,
+`validate.json` in the sample's archive).
+
+Stock Volatility 3 cannot recover it: `linux.pagecache.Files` does not list the memfd (it is on
+`shm_mnt`), and `linux.proc.Maps --pid 1413 --dump` writes the mapping but does not reproduce the
+binary, because its pages are compressed in zram. `linux.zram.ShmemFiles --dump` lists the memfd
+(inode 58, path `/memfd:mrl-tgt`, unlinked, size 12,673,148, 3,095 pages, holder PID 1413) and
+writes the file. Of the 3,095 pages, 3,095 were swapped and 3,073 were recovered directly from
+compressed zram; `linux.zram.ShmemPages` shows source `zram` on those 3,073. The remaining 22 pages
+are exactly the 22 all-zero pages of the agent binary; their zram slots were left unbacked when the
+forced reclaim returned `-EAGAIN`. The plugin flags those 22 as unreadable rather than inventing
+content, so it withholds the per-file SHA-256 (section 4.9): the `SHA-256` column reads the
+unreadable marker, not a hash. Because the unreadable pages' true content is zero and `--dump`
+writes unreadable pages as zeros, the written file is nonetheless byte-exact, and its SHA-256
+equals the real Merlin binary (`cee7b2ea…`). A re-run reproduced the 3,073/3,095 split and the same
+22 zero pages exactly, so the result is deterministic. Sample M thus answers the natural objection
+to sample F, that its payloads are look-alikes: here a documented, publicly released implant is
+recovered byte-exact from compressed swap, where stock Volatility 3 can neither list nor
+reconstruct it. The one honest caveat is that the per-file hash column is withheld whenever any
+page is unreadable, by design; the recovered bytes are still verifiable against the original.
 
 ## 7 Limitations and false-positive analysis
 
@@ -1653,7 +1693,7 @@ The excerpts below are from sample D unless noted (`results/side_effects.json` a
 ## 9 Why this entry should win
 
 - **Analysis curve.** Before it, a Linux page swapped to zram was lost to Volatility 3 and every
-  plugin hid the loss. With it, the attacker's shell history goes from 0 to 14 of 14 commands, a
+  plugin hid the loss. With it, the attacker's shell history goes from 0 of 14 commands to all 14, a
   YARA rule from 70 to 4,006 hits, and a fileless payload staged in a memfd from unlisted and
   unreadable to rebuilt hash-equal, with zram configured as Ubuntu's package and Fedora's own
   image configure it.
@@ -1941,11 +1981,14 @@ All paths are in the repository; `results/` files are written by the scripts in 
   Regression of section 6.9: `results/u1u3_regression.json`.
 - Abstract, 6.10 and every other statement about sample F: `results/fileless_F-fedora44.json`
   (`tools/check_fileless.py`, `tools/fileless_summary.py`).
+- 6.11 and every other statement about sample M: `results/merlin_M-fedora44.json`
+  (`vm/20_merlin_sample.sh`, `vm/20_merlin_validate.sh`).
 - Results at a glance: the files listed here for the section each row names; the bash rows are
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
-- Age of the result files: all but `repo_facts.json` (2026-12-25) date from 2026-12-11 (commits:
+- Age of the result files: all but `repo_facts.json` (2026-12-25), `image_checks.txt` and
+  `shmem_dump_first_run.tsv` (2026-12-30) date from 2026-12-11 (commits:
   `git log -- results/<file>`). Those of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13
   commits that touch `plugins/` came in after it that day, and those files were not written again.
   Later checks: a rerun of `before_after.py` and `bash_rows.py` one plugin commit before the last of
@@ -1953,6 +1996,7 @@ All paths are in the repository; `results/` files are written by the scripts in 
   timed commands before and after the review fixes); `peak_memory_D-6.8.json` (the YARA rule over
   every process of D: 70 hits stock, 4,006 with the final layer). The sample J files postdate the 13.
   Four more commits (2026-12-24 and 25: lost index parts, large folios on 5.15, very sparse files) change
-  the shmem reader, not the layer. Old and new code print the same on undamaged synthetic kernels,
-  but no memory image has been run through the new code yet: the shmem and owner results on images
-  are from the code before it.
+  the shmem reader, not the layer. The images were run again after them, at commit `2b07b46`
+  (`results/image_checks.txt`): sample D's table (section 6.5), the probe files (6.8) and the slot
+  owners (6.9) give the same counts, and `ShmemFiles` and `ShmemPages` print the same as before them
+  on six images.

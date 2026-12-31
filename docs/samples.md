@@ -3,9 +3,10 @@
 Download: the GitHub release [`samples-2026-12`](https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12); each file is at
 `https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/<file>`.
 
-Nine memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
+Ten memory images of a throwaway QEMU/KVM guest (2 GiB RAM, 2 vCPUs, 4-level paging): samples A to
 D and J (5.15) for the translation layer, three U3 probe images (6.1, 6.8, 7.0) for the shmem plugins and slot
-owners, and sample F, a stock Fedora 44 image with a fileless-staging scenario. Each is an ELF
+owners, sample F, a stock Fedora 44 image with a fileless-staging scenario, and sample M, the same stock Fedora 44
+with a real, unmodified public red-team agent (the Merlin agent) run fileless from a memfd. Each is an ELF
 core written by QMP `dump-guest-memory` with the guest paused, so the image is consistent (no
 smear). Each comes with the symbol file (ISF) of its kernel, which includes the zram module's
 types, and the ground truth recorded inside the guest. The guest is a disposable VM made for these
@@ -22,15 +23,17 @@ the images.
 | `D-6.8.elf.xz` | sample D | 306,062,764 |
 | `U3-probe-6.1.elf.xz`, `U3-probe-6.8.elf.xz`, `U3-probe-7.0.elf.xz` | U3 probe images | 74,612,572 / 109,039,236 / 141,756,144 |
 | `F-fedora44.elf.xz` | sample F (stock Fedora 44, 6.19.10-300.fc44.x86_64) | 122,768,844 |
+| `M-fedora44.elf.xz` | sample M (stock Fedora 44, 6.19.10-300.fc44.x86_64, real agent run fileless) | 98,349,396 |
 | `J-5.15.elf.xz` | sample J (Ubuntu 22.04, 5.15.0-203-generic) | 180,820,364 |
 | `6.8.0-147-generic.json.xz` | ISF for A, D and the 6.8 probe (vmlinux plus zram.ko types) | 3,334,976 |
 | `7.0.0-43-generic.json.xz` | ISF for B and the 7.0 probe | 3,839,060 |
 | `6.1.0-58-cloud-amd64.json.xz` | ISF for C and the 6.1 probe | 1,803,384 |
-| `6.19.10-300.fc44.x86_64.json.xz` | ISF for F | 3,641,744 |
+| `6.19.10-300.fc44.x86_64.json.xz` | ISF for F and M (same Fedora 44 kernel) | 3,641,744 |
 | `5.15.0-203-generic.json.xz` | ISF for J | 2,440,284 |
 | `A-6.8.truth.tar.xz`, `B-7.0.0-43.truth.tar.xz`, `C-6.1.truth.tar.xz` | ground-truth folder of each lab sample | 684,592 / 682,940 / 668,720 |
 | `D-6.8.truth.tar.xz` | ground-truth folder of sample D | 3,413,120 |
 | `F-fedora44.truth.tar.xz` | ground-truth folder of sample F (502 files, 70,658,245 bytes unpacked) | 11,568,920 |
+| `M-fedora44.truth.tar.xz` | ground-truth folder of sample M (`state.json`, `validate.json`, the plugin and stock `vol/` text output; the large stock VMA dumps and the rebuilt binary are left out) | 820,360 |
 | `J-5.15.truth.tar.xz` | ground-truth folder of sample J, with the checks' `vol/` output | 687,720 |
 | `U3-probe-6.1.truth.tar.xz`, `U3-probe-6.8.truth.tar.xz`, `U3-probe-7.0.truth.tar.xz` | ground-truth folder of each probe | 115,736 / 115,528 / 124,796 |
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
@@ -38,7 +41,9 @@ the images.
 | `SHA256SUMS` | SHA-256 of every file above | |
 | `SAMPLES.md`, `manifest.tsv`, `pack.log` | a copy of this page as of the upload (where the two differ, this page is the current one), the file list and the packing log; not in `SHA256SUMS` | |
 
-Total: 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`). Sample B compresses
+Total: the A-to-F set is 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`); sample M adds
+99,169,756 (its image 98,349,396 plus its truth archive 820,360), for 2,105,879,321 bytes in all
+(`results/merlin_M-fedora44.json`). Sample B compresses
 least (the cause was not investigated; the image content is what the guest held). Each `.elf.xz` was checked after
 compression by decompressing it and comparing the SHA-256 of the result with the hash recorded at
 dump time (below); F and D were checked that way again from the hosted files on 2026-12-24.
@@ -73,6 +78,7 @@ ISF whose banner matches the image.
 | `U3-probe-6.8.elf` | 2,164,459,643 | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` | 2,164,459,643 | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | `F-fedora44.elf` | 2,164,459,643 | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| `M-fedora44.elf` | 2,164,459,643 | `5bd2974b1bf90297e4b5a38813f3bd0d834a851b785fc53427ac0cc7cc57a842` |
 | `J-5.15.elf` | 2,164,459,643 | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
 ## Lab samples A, B, C, J: what they prove
@@ -229,3 +235,41 @@ header). Expected outputs (`results/fileless_F-fedora44.json`):
 - SHA-256 of the raw image: `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7`. Uses the ISF
   `6.19.10-300.fc44.x86_64.json.xz` and the rule `fileless_toy.yar`. Not covered here: recompression (all slot
   priority bits are 0 on F).
+
+## Scenario sample M: a real red-team agent recovered from zram
+
+**Sample M: the same stock Fedora 44 (kernel 6.19.10-300.fc44.x86_64, zram exactly as Fedora ships it), but the
+fileless payload is a real, unmodified, publicly released red-team tool rather than a benign stand-in.** It answers
+the one fair criticism of sample F: that its payloads are benign look-alikes. The staged binary is the **Merlin
+agent** (`Ne0nd0g/merlin-agent`, `merlinAgent-Linux-x64`, GPLv3, 12,673,148 bytes, SHA-256
+`cee7b2eaded9c42db56c59049c1e2c8404460cf74dcdb0bf5f1ee5d1f929ec48`), a documented post-exploitation implant.
+
+The agent is run **fileless**: `memfd_create` -> write the agent's bytes -> `execveat(fd, AT_EMPTY_PATH)` in a
+child, which then runs as `/memfd:mrl-tgt (deleted)` with no file on disk. The child's `/proc/PID/exe`, re-read,
+hashes equal to the staged bytes, so the running process is the real agent. A forced cgroup `memory.reclaim` pushes
+its pages to `/dev/zram0`. The agent beacons to a dead local address with a long sleep; the guest has no route out;
+the agent was run only inside the throwaway offline VM. It is the unmodified Merlin agent (GPLv3), publicly
+available upstream (https://github.com/Ne0nd0g/merlin-agent); because recovering it is the point, this memory image
+necessarily contains its pages, so publishing the image redistributes the unmodified GPLv3 work, with attribution
+and that source pointer, never as a standalone binary. Every number below is from `results/merlin_M-fedora44.json`
+(truth in
+`M-fedora44.truth.tar.xz`: `state.json`, `validate.json`).
+
+| Command | Result |
+|---|---|
+| Stock `linux.pagecache.Files` | does NOT list the agent's memfd (it lives on the kernel's internal `shm_mnt`) |
+| Stock `linux.proc.Maps --pid 1413 --dump` | writes the mapping but does NOT reproduce the agent (its swapped pages are compressed in zram) |
+| `linux.zram.ShmemFiles --dump` | lists the memfd (Inode 58, Kind memfd, Path `/memfd:mrl-tgt`, Unlinked, Size 12,673,148, Pages 3095, Swapped 3095, Recovered 3073, Unreadable 22, Holder PID 1413) and writes `shmem.*.memfd_mrl-tgt.dmp` |
+| rebuilt file SHA-256 | **`cee7b2eaded9c42db56c59049c1e2c8404460cf74dcdb0bf5f1ee5d1f929ec48`, equal to the real Merlin binary** |
+| `linux.zram.ShmemPages` | Source `zram` on 3073 pages (equal to Recovered) |
+
+Of the agent's 3095 file pages, 3073 were recovered directly from compressed zram. The remaining 22 are exactly the
+binary's 22 all-zero pages; their zram slots were left unbacked when the forced reclaim returned `-EAGAIN`. The
+plugin FLAGS those 22 pages as unreadable rather than inventing content, so its per-file `SHA-256` column is
+withheld (printed as the unreadable marker); but because the unreadable pages' true content is zero and the plugin
+writes them as zeros, the dumped file is byte-exact and its SHA-256 equals the real binary. A re-run on 2026-12-31
+reproduced this exactly, so the 22-unbacked-zero-pages result is deterministic, not an artefact. This is stronger
+than sample F's benign payloads: a documented, publicly released implant, recovered byte-exact from compressed
+swap, that stock Volatility 3 can neither list nor reconstruct. Made by `vm/20_merlin_sample.sh`, validated
+(replayably, offline) by `vm/20_merlin_validate.sh`. AI disclosure and the GPLv3 third-party tool are noted in the
+README.

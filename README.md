@@ -24,6 +24,7 @@ Fedora 44). Same Volatility 3, same command; "stock" adds `--zram-disable`:
 | YARA rule on an idle implant (D) | 70 hits | **4,006** | 4,006 |
 | `linux.proc.Maps --dump` of the implant: non-zero pages | 2,381 | **3,671** | 2,419 resident, 1,305 swapped |
 | Fileless payloads on stock Fedora 44 (sample F, Cloud image, zram as Fedora ships it; pages pushed out by `stress-ng`, then a `memory.reclaim` on the stager's unit): memfd-launched ELF (PUMAKIT style), deleted `/dev/shm` ELF (BPFDoor style), tmpfs blob; pages equal to the staged files | 0 of 490; memfd not listed | **490 of 490**, file SHA-256 equal | 490 staged, all in zram |
+| A **real** red-team agent on the same stock Fedora 44 (sample M): the unmodified Merlin agent (`Ne0nd0g/merlin-agent`, GPLv3) run fileless from a memfd, pages pushed to zram | memfd not listed; `proc.Maps --dump` does not reproduce it | **rebuilt byte-exact, file SHA-256 equal to the real binary** (3,073 of 3,095 pages from zram, the other 22 are the binary's zero pages) | the real agent, SHA-256 `cee7b2ea…` |
 | memfd, `/dev/shm` and tmpfs files on 6.1, 6.8, 7.0 (19 staged files) | 0 of 10 memfds listed, 0 swapped pages | **9,579 of 9,579** pages, 7,971 from zram | fill-time SHA-256 |
 | Swapped process pages on four kernels (LZO-RLE, LZ4, Zstandard) | unreadable | **49,448 of 49,448** | fill-time SHA-256 and pagemap |
 | Owner of each swapped page, seven images | not available | **57,419 of 57,419** | marker PID and address, file and index |
@@ -40,6 +41,29 @@ no extra step: add `-p zram-vol3/plugins` (x86-64 images today).
 The full write-up is [`docs/paper.md`](docs/paper.md) ([PDF](docs/paper.pdf)); its last section
 says why this entry should win. Every measured result below comes from a file in `results/` or
 from the samples' truth archives (see "Reproducing the numbers").
+
+## Smallest try, scored against the guest
+
+Six files written to memfds, `/dev/shm` and tmpfs on Debian 12 (kernel 6.1), then pushed to zram.
+74,612,572 bytes to download, 2,164,394,051 once unpacked. From an empty folder on Linux or WSL:
+
+```
+python3 -m venv venv && . venv/bin/activate
+pip install volatility3==2.28.2 lz4 zstandard yara-python
+git clone https://github.com/AbrahamPaulJ/zram-vol3
+for f in SHA256SUMS U3-probe-6.1.elf.xz U3-probe-6.1.truth.tar.xz 6.1.0-58-cloud-amd64.json.xz; do
+  curl -fLO https://github.com/AbrahamPaulJ/zram-vol3/releases/download/samples-2026-12/$f; done
+grep -E 'U3-probe-6.1|6.1.0-58' SHA256SUMS | sha256sum -c
+xz -d U3-probe-6.1.elf.xz && tar xf U3-probe-6.1.truth.tar.xz
+mkdir -p S/61 cache && cp 6.1.0-58-cloud-amd64.json.xz S/61/
+
+vol -p zram-vol3/plugins -s S/61 -f U3-probe-6.1.elf linux.zram.ShmemFiles --swapped
+python3 zram-vol3/tools/check_shmem.py U3-probe-6.1.elf S/61 U3-probe-6.1 --cache-path cache --no-stock --json score.json
+```
+
+The last command rebuilds the six files and compares every page with the SHA-256 the guest recorded
+when it wrote them: 3,109 of 3,109 pages equal, 2,048 of them read back from zram. The first `vol`
+run on a kernel takes minutes, not seconds, while Volatility builds its symbol cache; later runs reuse it.
 
 ## Quick start (sample D)
 
@@ -186,13 +210,29 @@ zram. `tools/check_shmem.py` hashes every page of each file `--dump` wrote
 - The memfds are found with their holder PID; the closed `/dev/shm` and tmpfs files, held by no
   process, through the shmem superblocks and `shmem_swaplist`.
 - `ShmemFiles --dump` takes 19.6 / 40.8 / 37.9 s per image (6.1 / 6.8 / 7.0, whole `vol` run, warm
-  symbol cache).
+  symbol cache). The first run on a kernel, with an empty cache, took 126.4 / 219.6 / 281.9 s
+  (`results/shmem_dump_first_run.tsv`).
 
 ```
 vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemFiles --swapped
 vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf -o out linux.zram.ShmemFiles --path /dev/shm/u3probe-shm.bin --dump
 vol -p zram-vol3/plugins -s S -f U3-probe-7.0.elf linux.zram.ShmemPages --pid 1559
 ```
+
+**A real red-team agent, not a look-alike (sample M).** To show the plugins on a genuine tool rather than a benign
+stand-in, the unmodified Merlin agent (`Ne0nd0g/merlin-agent`, `merlinAgent-Linux-x64`, GPLv3) was run fileless on
+the same stock Fedora 44: `memfd_create` then `execveat(fd, AT_EMPTY_PATH)`, so it runs as `/memfd:mrl-tgt
+(deleted)` with no file on disk, and its pages were pushed to zram. `linux.zram.ShmemFiles --dump` rebuilds the
+implant from the inode's page index and its swapped pages in zram, and the recovered file's SHA-256 equals the
+original binary (`cee7b2ea…`). Stock Volatility 3 neither lists the memfd (it is on `shm_mnt`) nor reconstructs it
+from the process maps. 3,073 of the agent's 3,095 pages came straight from compressed zram; the other 22 are the
+binary's all-zero pages, whose zram slots the forced reclaim left unbacked, so the plugin flags them (its per-file
+SHA-256 column is withheld) and writes them as the zeros they are, leaving the dumped file byte-exact. Detail and
+the honest caveat are in [`docs/samples.md`](docs/samples.md) (sample M) and `results/merlin_M-fedora44.json`. The
+agent was run only inside the throwaway offline VM. Because recovering it is the point, sample M's memory image
+necessarily contains the agent's own pages; the agent is the unmodified Merlin agent (GPLv3), publicly available
+upstream, and is provided here only as the subject of a forensic memory sample, with attribution and a source
+pointer (licence note below), never as a standalone binary.
 
 ## Who owns a zram slot: `linux.zram.Slots` and `linux.zram.YaraScan`
 
@@ -270,10 +310,11 @@ git clone https://github.com/AbrahamPaulJ/zram-vol3
 
 ## Samples and symbols
 
-Nine memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
+Ten memory images, each a QEMU `dump-guest-memory` ELF core of a throwaway 2 GiB guest, with its
 symbol file (ISF), the ground truth recorded inside the guest and SHA-256 sums: A to D and J (5.15)
-for the layer, the three U3 probe images for the shmem plugins and slot owners, and F, a stock Fedora 44
-image with a fileless-staging scenario. Download: the GitHub release
+for the layer, the three U3 probe images for the shmem plugins and slot owners, F, a stock Fedora 44
+image with a fileless-staging scenario, and M, the same stock Fedora 44 with a real, unmodified public
+red-team agent (the Merlin agent) run fileless from a memfd. Download: the GitHub release
 [`samples-2026-12`](https://github.com/AbrahamPaulJ/zram-vol3/releases/tag/samples-2026-12) (`SHA256SUMS` included). What each sample proves and the
 output to expect: [`docs/samples.md`](docs/samples.md).
 
@@ -296,14 +337,17 @@ grep -E 'D-6.8|6.8.0-147|toy_implant' SHA256SUMS | sha256sum -c
 | `U3-probe-6.8.elf` (U3 probe) | Ubuntu 24.04, 6.8.0-147-generic | as above | 2,164,459,643 (109,039,236) | `23578a2cf514cb12439b1d0893ce64c9f309233378990648119067b38ddb850b` |
 | `U3-probe-7.0.elf` (U3 probe) | Ubuntu 24.04 HWE, 7.0.0-43-generic | as above | 2,164,459,643 (141,756,144) | `9f471b5cdada3e732a231a267fa726b4ab82f882877d0b4c91d862e758fd2239` |
 | `F-fedora44.elf` (stock Fedora, fileless scenario) | Fedora 44, 6.19.10-300.fc44.x86_64 | Fedora's `zram-generator-defaults`: one device, lzo-rle | 2,164,459,643 (122,768,844) | `b244d283e203d4799153f8814fcc3d7f551f9bbe0e34632b4557d7564de5f2b7` |
+| `M-fedora44.elf` (stock Fedora, real agent fileless) | Fedora 44, 6.19.10-300.fc44.x86_64 | as F | 2,164,459,643 (98,349,396) | `5bd2974b1bf90297e4b5a38813f3bd0d834a851b785fc53427ac0cc7cc57a842` |
 | `J-5.15.elf` (lab) | Ubuntu 22.04, 5.15.0-203-generic | as A | 2,164,459,643 (180,820,364) | `920b4f776eb571c17064fe5686f88c3029ea69f18ae7e10d3e1ad85cf7631401` |
 
 Each image is shipped xz-compressed (`*.elf.xz`); run `xz -d` first.
 [`docs/samples.md`](docs/samples.md) gives the unpack commands and the layout the commands below
 use: `S` holds the ISFs, `T` the truth folders. The whole set, with ISFs, truth archives and
-`SHA256SUMS`, is 2,006,709,565 bytes (`results/samples_release.tsv`). The ISF must include
+`SHA256SUMS`, is 2,006,709,565 bytes (`results/samples_release.tsv`) for the A-to-F set; sample M adds
+99,169,756 bytes, for 2,105,879,321 in all (`results/merlin_M-fedora44.json`).
+The ISF must include
 zram.ko's types (zram is a module), so each kernel comes with its own symbol file (the probes share
-the ISFs of C, A and B; F and J have their own). Pass the directory that holds it with `-s` (or copy it
+the ISFs of C, A and B; F and J have their own, and M shares F's Fedora 44 ISF). Pass the directory that holds it with `-s` (or copy it
 under `volatility3/symbols/linux/`). Volatility picks the ISF whose banner matches the image, so
 `-s S` works for every sample even with all five ISFs below it.
 
@@ -487,8 +531,8 @@ printed output of `check_truth.py`, and the two `*.linux.swap.Areas.txt` files t
 a run on an early test image that is not in the sample set, and `u1u3_regression.json` a
 regression run (paper, Appendix B).
 
-How old the result files are: `repo_facts.json` is from 2026-12-25; all others were written on
-2026-12-11, while the code was still under review, and `git log -- results/<file>` names the commit
+How old the result files are: `repo_facts.json` is from 2026-12-25, `image_checks.txt` and
+`shmem_dump_first_run.tsv` are from 2026-12-30; all others were written on 2026-12-11, while the code was still under review, and `git log -- results/<file>` names the commit
 of each. Sample D's table (`before_after.json`, `bash_rows_D.json`, `side_effects.json`) and
 `timings.tsv` date from commit `cdf5053`; 13 commits that touch `plugins/` came in after it that
 day, and those files were not written again. Later checks: a rerun of `before_after.py` and
@@ -500,9 +544,10 @@ with the final layer). The sample J files were written after the last of the 13.
 
 Four more commits touch `plugins/` (2026-12-24 and 25): lost parts of a shmem file's page index
 (two), large folios on 5.15, very sparse files. They change `ShmemFiles`, `ShmemPages` and the shmem part of the
-slot owner index, not the layer. Old and new code print the same on undamaged synthetic kernels,
-byte for byte, but no memory image has been run through the new code yet: the shmem and owner
-results on images are from the code before it.
+slot owner index, not the layer. The images were run again after them, at commit `2b07b46`
+(`results/image_checks.txt`, each number next to the published one): the Quick start, the probe
+files, the slot owners and sample D's table give the published counts, and `ShmemFiles` and
+`ShmemPages` print the same as before the four commits on six images (kernels 5.15 to 7.0).
 
 `tools/package_samples.sh` builds the download set for samples A to D and the three U3 probes (xz
 images, ISFs, truth archives, `SHA256SUMS`) and writes `results/samples_release.tsv`; F and J were
@@ -531,7 +576,7 @@ length 88, its lint set plus import order, bugbear and no prints).
 ## Why it should win
 
 - **Analysis curve**: a page swapped to zram was lost to Volatility 3 and every plugin hid the
-  loss. With this entry the attacker's shell history goes from 0 to 14 of 14 commands, a YARA rule
+  loss. With this entry the attacker's shell history goes from 0 of 14 commands to all 14, a YARA rule
   from 70 to 4,006 hits, and a payload staged in a memfd from unlisted to rebuilt hash-equal.
 - **Core capability, not one more plugin**: every existing and future Linux plugin reads the
   recovered pages, with no framework patch; and the shmem reader and slot owners find evidence
@@ -595,3 +640,11 @@ output, sample or number was generated by a model.
 
 Volatility Software License 1.0 (`LICENSE.txt`), the framework's own licence. No GPL code is
 included: python-lzo and the kernel's LZO compressor are used only to generate test vectors.
+Sample M analyses a real third-party red-team tool, the **unmodified** Merlin agent
+(`Ne0nd0g/merlin-agent`, GPLv3), which is publicly available upstream. It is not part of this
+repository's own code. Recovering it is the point of the exhibit, so sample M's memory image
+necessarily contains the agent's pages; publishing that image therefore redistributes the unmodified
+GPLv3 work. It is provided with attribution and a pointer to the public upstream source
+(https://github.com/Ne0nd0g/merlin-agent) as GPLv3 requires, is not modified, and is not shipped as a
+standalone binary. (Whether to host sample M's image in the public release, versus describing the
+result only, is the author's call: see `notes/merlin-result-2026-12-31.md`.)
