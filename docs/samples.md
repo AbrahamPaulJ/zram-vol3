@@ -39,6 +39,7 @@ the images.
 | `toy_implant.yar` | the YARA rule used on sample D | 326 |
 | `fileless_toy.yar` | the YARA rule used on sample F | 1,397 |
 | `SHA256SUMS` | SHA-256 of every file above | |
+| `M-fedora44.LICENSE-GPLv3.txt`, `M-fedora44.NOTICE.txt` | the licence of the Merlin agent inside sample M, and its attribution and source pointer; not in `SHA256SUMS` | |
 | `SAMPLES.md`, `manifest.tsv`, `pack.log` | a copy of this page as of the upload (where the two differ, this page is the current one), the file list and the packing log; not in `SHA256SUMS` | |
 
 Total: the A-to-F set is 2,006,709,565 bytes with `SHA256SUMS` (`results/samples_release.tsv`); sample M adds
@@ -249,7 +250,7 @@ child, which then runs as `/memfd:mrl-tgt (deleted)` with no file on disk. The c
 hashes equal to the staged bytes, so the running process is the real agent. A forced cgroup `memory.reclaim` pushes
 its pages to `/dev/zram0`. The agent beacons to a dead local address with a long sleep; the guest has no route out;
 the agent was run only inside the throwaway offline VM. It is the unmodified Merlin agent (GPLv3), publicly
-available upstream (https://github.com/Ne0nd0g/merlin-agent); because recovering it is the point, this memory image
+available upstream (release v2.6.0, https://github.com/Ne0nd0g/merlin-agent/tree/v2.6.0); because recovering it is the point, this memory image
 necessarily contains its pages, so publishing the image redistributes the unmodified GPLv3 work, with attribution
 and that source pointer, never as a standalone binary. Every number below is from `results/merlin_M-fedora44.json`
 (truth in
@@ -270,6 +271,6 @@ withheld (printed as the unreadable marker); but because the unreadable pages' t
 writes them as zeros, the dumped file is byte-exact and its SHA-256 equals the real binary. A re-run on 2026-12-31
 reproduced this exactly, so the 22-unbacked-zero-pages result is deterministic, not an artefact. This is stronger
 than sample F's benign payloads: a documented, publicly released implant, recovered byte-exact from compressed
-swap, that stock Volatility 3 can neither list nor reconstruct. Made by `vm/20_merlin_sample.sh`, validated
-(replayably, offline) by `vm/20_merlin_validate.sh`. AI disclosure and the GPLv3 third-party tool are noted in the
+swap, that stock Volatility 3 can neither list nor reconstruct. The scripts that built the guest are not part
+of this repository. AI disclosure and the GPLv3 third-party tool are noted in the
 README.

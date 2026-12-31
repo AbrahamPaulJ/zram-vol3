@@ -2,6 +2,8 @@
   "sample": "M-fedora44",
   "what": "a real, unmodified public red-team agent run fileless from a memfd on stock Fedora 44, recovered from zram",
   "agent": "Ne0nd0g/merlin-agent merlinAgent-Linux-x64 (GPLv3)",
+  "agent_release": "v2.6.0, commit 9575aa0da00d1caeb5b06bb390021da887a2c36f",
+  "agent_source": "https://github.com/Ne0nd0g/merlin-agent/archive/refs/tags/v2.6.0.tar.gz",
   "agent_sha256": "cee7b2eaded9c42db56c59049c1e2c8404460cf74dcdb0bf5f1ee5d1f929ec48",
   "kernel": "6.19.10-300.fc44.x86_64",
   "image_bytes": 2164459643,

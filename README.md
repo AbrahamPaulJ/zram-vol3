@@ -531,8 +531,8 @@ printed output of `check_truth.py`, and the two `*.linux.swap.Areas.txt` files t
 a run on an early test image that is not in the sample set, and `u1u3_regression.json` a
 regression run (paper, Appendix B).
 
-How old the result files are: `repo_facts.json` is from 2026-12-25, `image_checks.txt` and
-`shmem_dump_first_run.tsv` are from 2026-12-30; all others were written on 2026-12-11, while the code was still under review, and `git log -- results/<file>` names the commit
+How old the result files are: `repo_facts.json` is from 2026-12-25, `shmem_dump_first_run.tsv`
+from 2026-12-30, `image_checks.txt` and `merlin_M-fedora44.json` from 2026-12-31; all others were written on 2026-12-11, while the code was still under review, and `git log -- results/<file>` names the commit
 of each. Sample D's table (`before_after.json`, `bash_rows_D.json`, `side_effects.json`) and
 `timings.tsv` date from commit `cdf5053`; 13 commits that touch `plugins/` came in after it that
 day, and those files were not written again. Later checks: a rerun of `before_after.py` and
@@ -645,6 +645,6 @@ Sample M analyses a real third-party red-team tool, the **unmodified** Merlin ag
 repository's own code. Recovering it is the point of the exhibit, so sample M's memory image
 necessarily contains the agent's pages; publishing that image therefore redistributes the unmodified
 GPLv3 work. It is provided with attribution and a pointer to the public upstream source
-(https://github.com/Ne0nd0g/merlin-agent) as GPLv3 requires, is not modified, and is not shipped as a
-standalone binary. (Whether to host sample M's image in the public release, versus describing the
-result only, is the author's call: see `notes/merlin-result-2026-12-31.md`.)
+(release v2.6.0, https://github.com/Ne0nd0g/merlin-agent/tree/v2.6.0) as GPLv3 requires, is not modified, and is not shipped as a
+standalone binary. The licence text and the source pointer are in the release, next to the
+sample (`M-fedora44.LICENSE-GPLv3.txt`, `M-fedora44.NOTICE.txt`).

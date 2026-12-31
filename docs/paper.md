@@ -1437,7 +1437,7 @@ address with a long sleep and the guest has no route out; it was run only inside
 VM. The agent is the unmodified Merlin agent, which is GPLv3 and publicly available upstream; because
 recovering it is the point, sample M's memory image necessarily contains its pages, so publishing the
 image redistributes the unmodified GPLv3 work, done with attribution and a pointer to the upstream
-source (github.com/Ne0nd0g/merlin-agent). It is not part of the entry's own code and is not shipped as
+source (release v2.6.0, github.com/Ne0nd0g/merlin-agent/tree/v2.6.0). It is not part of the entry's own code and is not shipped as
 a standalone binary. Every number here is from `results/merlin_M-fedora44.json` (truth: `state.json`,
 `validate.json` in the sample's archive).
 
@@ -1981,14 +1981,13 @@ All paths are in the repository; `results/` files are written by the scripts in 
   Regression of section 6.9: `results/u1u3_regression.json`.
 - Abstract, 6.10 and every other statement about sample F: `results/fileless_F-fedora44.json`
   (`tools/check_fileless.py`, `tools/fileless_summary.py`).
-- 6.11 and every other statement about sample M: `results/merlin_M-fedora44.json`
-  (`vm/20_merlin_sample.sh`, `vm/20_merlin_validate.sh`).
+- 6.11 and every other statement about sample M: `results/merlin_M-fedora44.json`.
 - Results at a glance: the files listed here for the section each row names; the bash rows are
   in `results/side_effects.json`.
 - Section 8 excerpts: `results/B-7.0.0-43.linux.zram.Devices.txt`, `results/side_effects.json`,
   `results/D-6.8.linux.zram.Coverage.txt`.
-- Age of the result files: all but `repo_facts.json` (2026-12-25), `image_checks.txt` and
-  `shmem_dump_first_run.tsv` (2026-12-30) date from 2026-12-11 (commits:
+- Age of the result files: all but `repo_facts.json` (2026-12-25), `shmem_dump_first_run.tsv` (2026-12-30),
+  `image_checks.txt` and `merlin_M-fedora44.json` (2026-12-31) date from 2026-12-11 (commits:
   `git log -- results/<file>`). Those of section 6.5 and `timings.tsv` are from commit `cdf5053`; 13
   commits that touch `plugins/` came in after it that day, and those files were not written again.
   Later checks: a rerun of `before_after.py` and `bash_rows.py` one plugin commit before the last of
